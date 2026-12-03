@@ -15,8 +15,8 @@ description: project-zhou 茶馆项目核心技能，统管全部内容同步、
 
 ```
 raw/articles/茶馆杂谈/
-├── JM系列/      ← 蓝奏云管线产出（1247 篇，命名 YY.MM月-JMxxx-标题）
-└── 公众号直采/   ← 微信管线 1023 + zlsdcg 个人站 1679 = 2702 篇（YYYYMMDD_标题，图片在 _attachments/）
+├── JM系列/      ← 蓝奏云管线产出（1250 篇，命名 YY.MM月-JMxxx-标题）
+└── 公众号直采/   ← 微信管线 1026 + zlsdcg 个人站 1678 ≈ 2704 篇（YYYYMMDD_标题，图片在 _attachments/）
 ```
 
 ## 技能位置
@@ -32,7 +32,7 @@ raw/articles/茶馆杂谈/
 
 | 通道 | 增量（默认） | 全量（需明确指定 + 二次确认） |
 |---|---|---|
-| 微信公众号 | `fetch --since-days 30` → 正文/MD/清洗/PDF 走断点 | `fetch --full`（106 页 / 18 分钟，风控与配额成本最高） |
+| 微信公众号 | 仅每 30 天提醒后人工回扫：`fetch --since-days 35` → 正文/MD/清洗/PDF 走断点 | `fetch --full`（106 页 / 18 分钟，风控与配额成本最高） |
 | 蓝奏云茶馆杂谈 | `run_lanzou_sync.sh`（从 `progress.json.last_sync_date` 续跑） | `run_lanzou_sync.sh 0624`（从起点重跑全量，重复下载已入库内容） |
 | zlsdcg 个人站 | `run_zlsdcg_sync.sh prepare` → `publish` | 整条链重跑（含全量复核），仅在明确要求时 |
 
@@ -53,7 +53,7 @@ raw/articles/茶馆杂谈/
 | 来源 | 通道 | 入口 | 说明 |
 |---|---|---|---|
 | **茶馆杂谈 JM/python 系列**（蓝奏云压缩包） | 坚果云→蓝奏云 9 步全自动管线 | `scripts/run_lanzou_sync.sh [起点|--headless]` | sync.py 的安全封装（规避沙箱注入 + 依赖自检）。**约每半月人工触发一次**；MD 只收 JM 进知识库 `JM系列/`，PDF 全系进资料库年度目录 |
-| **微信公众号**（任意号，全量/增量） | 客户端凭据：微信桌面端凭据 + `profile_ext?action=getmsg` | `scripts/wechat_client_fetch.py` | 唯一免费全量通道。微信后台列表接口已于 2026-07-30 关闭（ret=200013），勿再尝试 |
+| **微信公众号**（任意号，回扫/全量） | 客户端凭据：微信桌面端凭据 + `profile_ext?action=getmsg` | `scripts/wechat_client_fetch.py` | **仅用于每 30 天提醒后的最近 35 天遗漏回扫**，不是日常默认步骤。唯一免费全量通道；后台列表接口已于 2026-07-30 关闭，勿再尝试 |
 | **zlsdcg.com 个人站**（茶馆四代目同源站，WordPress） | 公开 REST API 枚举 → 正文判重 → 图片本地化 → MD+PDF 双格式归档 | `scripts/run_zlsdcg_sync.sh prepare\|publish` | 无需凭据。脚本本体在 `project-zhou/scripts/`（单一事实源）；本 skill 只封装调用。**站点有更新时按增量跑**（约每周一次），见「管线 C」 |
 | **微信单篇/少量** | 浏览器直抓：curl_cffi Chrome 指纹直连公开页 | `services/wechat-download-api`(:5001，随 skill) `POST /api/article` | 公开页零凭据零风控 |
 | 新增外部来源 | 先评估：有无公开列表页 → 能否免登录枚举 → 是否需要客户端凭据 | 按「微信管线」模板改造 | 决策依据见 references/lessons.md §1-2 |
@@ -70,6 +70,10 @@ scripts/run_lanzou_sync.sh --headless   # 后台
 9 步流水线：抓坚果云页 → 解析条目 → 边界日预检 → 下载蓝奏云 → 解压（密码=文件名数字拼接）
 → `.exe` 伪装识别（文件头 `%PDF-` → 改 `.pdf`，**绝不执行**）→ PDF 转 MD（双引擎交叉质检）
 → 归档分流 → 完整性报告。全程 `progress.json` 断点续跑。
+
+同步完成后，`run_lanzou_sync.sh` 会自动执行 `series_update.py`，对 C++《孤苑白首二十年》/
+Python《副教主倒灶》两系列做日期、MD、带配图资料库 PDF、书稿与 EPUB 的增量更新
+（新 PDF 原件由 `series_repdf.py` 登记式留底到 `data/series_pdf_originals/`）。
 
 ### 关键规则（违规即返工）
 
@@ -90,7 +94,11 @@ cat progress.json                 # last_sync_date / total_downloaded
 data/completeness_report.json     # by_status / missing / sequence_gaps
 ```
 
-## 管线 B：微信公众号（任意号）
+## 管线 B：微信公众号（遗漏回扫兜底）
+
+**茶馆公众号日常归档默认走管线 C 个人站**。本管线只在个人站入口每 30 天提醒后人工执行，范围最近 35 天；提醒不自动抓包，个人站并非公众号的 100% 完整快照。
+
+> **2026-11-30 实测补充**：新版微信 HTTPDNS 直连会绕过 hosts 劫持。凭据捕获完整前置 = setup_mp_intercept.sh（已含 IPv6 双记录与双栈记录器）+ 若记录器仍零请求，追加 pf 回环重定向（见故障速查表）。抓完立即 `cleanup_mp_intercept.sh` + `sudo route delete -host <IP>` ×9 + `sudo pfctl -d`。
 
 前置：启动本地解析服务
 `cd <skill>/services/wechat-download-api/src && env RSS_POLL_INTERVAL=86400 nohup ../wapi-venv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 5001 > server.log 2>&1 &`（服务本体在 skill `services/` 内）
@@ -114,24 +122,28 @@ markdownify/bs4/curl_cffi）；PDF 用 `/usr/bin/python3`（有 playwright+fitz�
 6. **对账**：`scripts/final_report.py`（等式：索引 = MD + 广告剔除 + 失效；link 里 sn 是
    运行期占位符，跨清单匹配用 mid+idx）
 
-### 增量同步（日常例行，存量零重复）
+### 遗漏回扫（每 30 天提醒后人工执行，存量零重复）
 
-**只做增量，不碰存量**：每一步都有断点，存量文章既不重新下载也不重新转换。
+**只回扫最近 35 天，不碰存量**：每一步都有断点，存量文章既不重新下载也不重新转换。
 四层断点（索引按 mid+idx 去重 / raw 按 mid+idx 断点 / MD、PDF 按目标存在跳过 / trim 按 mtime 跳过）：
 
 ```bash
-# 解释器分工：正文与渲染必须用 API venv（有 markdownify/bs4）；PDF 用系统 python3
 export DOC_INGEST_WORKDIR=/Users/allenwywang/allen个人项目/project-zhou
-VENV=~/.claude/skills/doc-ingest/services/wapi-venv/bin/python
+cd "$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest"
+VENV="$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest/services/wapi-venv/bin/python"
 
 scripts/wechat_client_fetch.py extract                  # 用户点开文章后（30 分钟内）
-scripts/wechat_client_fetch.py fetch --since-days 30    # 只翻最近 30 天（4 页/18 秒）
+scripts/wechat_client_fetch.py fetch --since-days 35    # 回扫最近 35 天
 $VENV scripts/wechat_archive.py --content-only          # raw 断点自动跳存量
 $VENV scripts/wechat_archive.py --render-only           # 目标 MD 已存在就早退
 $VENV scripts/trim_promo_tail.py                        # 未变更的 MD 跳过
-/usr/bin/python3 scripts/render_pdfs.py                 # 目标存在即跳
-/usr/bin/python3 scripts/final_report.py                # 对账（只读，可全量）
+env -u PYTHONPATH /usr/bin/python3 scripts/render_pdfs.py
+env -u PYTHONPATH /usr/bin/python3 scripts/final_report.py
+# 整轮回扫和验收完成后才登记，否则下轮继续提醒：
+env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/wechat_backscan_reminder.py" mark-done
 ```
+
+个人站 `prepare`/`publish` 开头只读检查 `data/wechat_archive/backscan_state.json`。状态缺失、损坏、满 30 天或时间在未来均提醒；提醒故障只输出 `[WARN]`，不阻断个人站同步。`WECHAT_BACKSCAN_STATE_FILE` 仅供隔离测试覆盖状态路径，日常不要设置。
 
 **不要用 `/usr/bin/python3` 跑 `--content-only` / `--render-only`**：渲染要 markdownify，
 缺了会在渲染阶段全量报错（正文已抓到，MD 却没生成，极易误判成"抓取失败"）。
@@ -237,6 +249,9 @@ scripts/backup_to_external.py   # 资料库 → /Volumes/My PSSD/文档资料/pr
 | 正文整页 17KB 无文字 | 安全验证页 | 整队暂停 15 分钟，勿改参数硬冲 |
 | `No module named 'markdownify'` | 解释器用错 | 换 API venv |
 | `mkdir` 伪报 EEXIST | WorkBuddy 沙箱注入 sitecustomize | `run_lanzou_sync.sh` 已规避；手动时 `env -u PYTHONPATH /usr/bin/python3` |
+| 凭据抓不到（记录器零请求） | 2026-11-30 实测：新版微信 HTTPDNS 直连绕过 hosts，且优先走 IPv6 | ① hosts 需 IPv4+IPv6 双记录；② 记录器须双栈监听（mp_req_logger.py 已改）；③ 仍拦不到时用 pf 强制回环：`route add -host <mp真实IP> 127.0.0.1` ×9 + `rdr pass on lo0 proto tcp to <IP> port {80,443} -> 127.0.0.1`，抓完立即还原（hosts.mpbak + route delete + pfctl -d）；文章分享短链（/s/xxx）不带凭据，必须从公众号列表页点开 |
+| playwright chromium 安装失败 | safe-delete 护栏误拦 `__dirlock` 删除，死循环 | 不装 chromium，render_pdfs.py 已改 `channel="chrome"` 用本机 Chrome（2026-11-30） |
+| fetch 报 SSLError unable to get local issuer | mp 服务端证书链不完整 + 系统 LibreSSL 不做 AIA 补链 | `WECHAT_TLS_INSECURE=1` 环境变量（history_client.py 2026-11-30 新增开关），直连腾讯真 IP 的自用抓取可接受 |
 | 蓝奏云下载 Target page closed | 中转页下载型链接 | sync.py 已用 context 级 download 监听修复 |
 | PDF 图片缺失 | Chromium 未等 data URI 解码 | render_pdfs.py 已带 networkidle + print_background |
 | playwright 未装 chromium | 首次未下载 | `python3 -m playwright install chromium` |

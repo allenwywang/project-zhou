@@ -36,8 +36,21 @@ env -u PYTHONPATH "$PY" -c "import fitz" 2>/dev/null || { echo "[错误] /usr/bi
 run_py()  { env -u PYTHONPATH "$PY" -u "$@"; }
 run_wapi(){ env -u PYTHONPATH "$WAPI" -u "$@"; }
 
+# 微信遗漏回扫提醒（只读）：每 30 天提醒一次最近 35 天的遗漏回扫。
+# 提醒失败绝不阻断个人站同步，只降级为 [WARN]。
+wechat_backscan_reminder() {
+  local out rc
+  out="$(run_py wechat_backscan_reminder.py status 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "[WARN] 微信回扫提醒检查失败（忽略，不阻断同步）：$out"
+    return 0
+  fi
+  printf '%s\n' "$out"
+}
+
 case "$PHASE" in
 prepare)
+  wechat_backscan_reminder
   # fetch 缓存必须失效：站点新增文章会让分页整体错位，缓存不失效会拉回错页。
   if [ -d "$WORK/raw_pages" ]; then
     STAMP="$(date +%Y-%m-%d)"
@@ -57,6 +70,7 @@ prepare)
   ;;
 
 publish)
+  wechat_backscan_reminder
   run_py zlsdcg_finalize_review.py || { echo "[错误] 复核未完成，禁止发布（见 review_incomplete.json）"; exit 4; }
   APPROVED="$(env -u PYTHONPATH "$PY" - "$WORK/review_decisions.json" <<'PY'
 import json, pathlib, sys

@@ -24,6 +24,8 @@ whenToUse: 用户要执行茶馆杂谈项目的定期同步（新文章下载入
 3. **不覆盖已归档的 PDF**。`archive_pdfs()` 是只追加的。（§4.7）
 4. **状态标记用 ASCII**（`[OK]`/`[FAIL]`/`[WARN]`），不用 Unicode 符号。（§7.3）
 5. **知识库只放 `.md`，PDF 只进项目资料库**。不要往 `MARKDOWN_DIR` 放 PDF。（§4.7）
+6. **同步后必须跑 `series_update.py`**（阶段 2.5）。它会原地重写资料库中 C++/Python 两系列的 PDF；
+   原始件已在 `data/series_pdf_backup_<时间戳>/` 留有备份，不要绕过备份自行覆盖。
 
 ## 执行流程
 
@@ -71,6 +73,26 @@ cd scripts && env -u PYTHONPATH /usr/bin/python3 audit_dates.py
 ```
 
 退出码非 0 → 有编号/年月倒挂、同编号多份等问题，需处理后再继续。（AGENTS.md §4.7）
+
+### 阶段 2.5：系列管线（C++ / Python，每次同步必跑）
+
+`sync.py` 归档新 PDF 后，C++《孤苑白首二十年》与 Python《副教主倒灶》的日期、Markdown、
+资料库 PDF（带配图）、书稿与 EPUB 需要一并更新：
+
+```bash
+cd /Users/allenwywang/allen个人项目/project-zhou/scripts
+env -u PYTHONPATH /usr/bin/python3 series_update.py
+```
+
+它依次完成：刷新日期主表（新编号按坚果云登记日 + PDF 导出日补登，**既有条目不覆盖**）
+→ 只转换新增/变化的 PDF 为 Markdown → 只反刷对应 PDF（带配图）→ 重建书稿与 EPUB
+→ 刷新 `outputs/series-book/` 下的日期核对表与迁移清单。
+
+- **幂等**：无新文章时全部跳过，通常几秒；有新文章约 1–3 分钟。
+- **关注输出**：`新增 N 条`、三个「未变跳过」数、`生成完成: 成功/失败`。
+- **失败处理**：先看 `outputs/series-book/_repdf_report.json` 的 `errors`；
+  有失败时脚本**不会覆盖资料库 PDF**，修好后重跑即可。
+- 不要手工改资料库 PDF，也不要把系列 PDF 塞进知识库 `MARKDOWN_DIR`。
 
 ### 阶段 3：机械预检（筛选需复查的文件）
 
@@ -160,7 +182,7 @@ cp /tmp/chaguan_review/<stem>/md.fixed.md \
 
 ### 阶段 7：收尾报告
 
-向用户报告：本次同步条目数、下载成功/失败、排版门禁通过数、**语义复查发现的问题数与修复数**、日期审计结果、断号情况。
+向用户报告：本次同步条目数、下载成功/失败、排版门禁通过数、**语义复查发现的问题数与修复数**、日期审计结果、断号情况，以及**系列管线结果**（新增篇数、PDF 是否重排、书稿/EPUB 是否更新）。
 
 发现的问题如果**属于规则缺陷**，明确指出并给出改规则的建议——这是提升下次同步质量的关键，不要只报告「已修复」。
 

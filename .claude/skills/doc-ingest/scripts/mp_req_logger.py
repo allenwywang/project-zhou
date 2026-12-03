@@ -234,10 +234,31 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = _handle
 
 
-def serve_http(port):
+def make_dualstack_server(port):
+    """IPv6 双栈监听（:: + IPV6_V6ONLY=0），同时接住 IPv4/IPv6 连接。
+    2026-11-30：微信优先走 IPv6，仅绑 0.0.0.0 时 hosts 劫持形同虚设。"""
+    import socket as _s
     from http.server import ThreadingHTTPServer
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"[http] listening on :{port}", flush=True)
+
+    class DualStack(ThreadingHTTPServer):
+        address_family = _s.AF_INET6
+
+        def server_bind(self):
+            try:
+                self.socket.setsockopt(_s.IPPROTO_IPV6, _s.IPV6_V6ONLY, 0)
+            except OSError:
+                pass
+            super().server_bind()
+
+    try:
+        return DualStack(("::", port), Handler)
+    except OSError:
+        return ThreadingHTTPServer(("0.0.0.0", port), Handler)
+
+
+def serve_http(port):
+    srv = make_dualstack_server(port)
+    print(f"[http] listening on :{port} (dualstack)", flush=True)
     srv.serve_forever()
 
 
@@ -246,11 +267,10 @@ def serve_https(port):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(crt, key)
     ctx.set_alpn_protocols(["http/1.1"])
-    from http.server import ThreadingHTTPServer
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    srv = make_dualstack_server(port)
     srv.is_tls = True
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    print(f"[https] listening on :{port} (leaf cert for {LEAF_NAMES[0]})", flush=True)
+    print(f"[https] listening on :{port} (dualstack, leaf cert for {LEAF_NAMES[0]})", flush=True)
     srv.serve_forever()
 
 

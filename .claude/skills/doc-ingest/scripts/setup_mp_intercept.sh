@@ -4,16 +4,18 @@
 set -u
 
 PROJ="/Users/allenwywang/allen个人项目/project-zhou"
-LOGGER="$PROJ/scripts/mp_req_logger.py"
+# 2026-11-30 修复：记录器真身在 skill scripts/（单一事实源），原 $PROJ/scripts/ 路径已失效
+LOGGER="$PROJ/.claude/skills/doc-ingest/scripts/mp_req_logger.py"
 PY="/Users/allenwywang/allen个人项目/tools/schinza/.venv-mac/bin/python"
 
 echo "==> [1/6] 备份 /etc/hosts"
 [ -f /etc/hosts.mpbak ] || sudo cp /etc/hosts /etc/hosts.mpbak
 echo "    备份在 /etc/hosts.mpbak"
 
-echo "==> [2/6] 写入 hosts 记录"
-sudo sh -c "grep -q 'mp.weixin.qq.com' /etc/hosts || printf '\n# 临时：公众号归档抓取用，完工后删除\n127.0.0.1 mp.weixin.qq.com\n' >> /etc/hosts"
-grep -n "mp.weixin.qq.com" /etc/hosts
+echo "==> [2/6] 写入 hosts 记录（IPv4+IPv6，微信优先走 IPv6，只劫持 v4 无效）"
+sudo sh -c "grep -q '127.0.0.1 mp.weixin.qq.com' /etc/hosts || printf '\n# 临时：公众号归档抓取用，完工后删除\n127.0.0.1 mp.weixin.qq.com\n' >> /etc/hosts"
+sudo sh -c "grep -q '::1 mp.weixin.qq.com' /etc/hosts || printf '::1 mp.weixin.qq.com\n' >> /etc/hosts"
+grep -n "weixin" /etc/hosts
 
 echo "==> [3/6] 停掉旧记录器"
 sudo pkill -f mp_req_logger.py 2>/dev/null

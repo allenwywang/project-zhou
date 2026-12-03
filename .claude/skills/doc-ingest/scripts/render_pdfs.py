@@ -138,7 +138,12 @@ def main():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        # 2026-11-30：内置 chromium 未安装且 install 被 safe-delete 护栏误拦，
+        # 改用本机 Chrome 通道（与蓝奏云管线 sync.py 同款，AGENTS 隐含前提）
+        try:
+            browser = pw.chromium.launch(channel="chrome")
+        except Exception:
+            browser = pw.chromium.launch()
         page = browser.new_page()
         for md in mds:
             base = os.path.basename(md)

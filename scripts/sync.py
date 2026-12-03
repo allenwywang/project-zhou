@@ -170,6 +170,9 @@ def parse_all_entries_from_html(html_path: Path) -> list[dict]:
     content = re.sub(r'<span class="hljs-selector-pseudo">', '', content)
     content = re.sub(r'<span class="hljs-section">', '', content)  # 2026-07-21 新增：覆盖大部分条目
     content = re.sub(r'</span>', '', content)
+    # 2026-11-30 新增：code 块末行的闭合标签会让最新条目（永远在列表末尾）解析失败，
+    # 如 "1130更新：WP354：i9Ejx4htvtof 密码:5akj</code></pre>" —— 行尾 \s*$ 不匹配
+    content = re.sub(r'</?(code|pre|div|p)>', '', content)
 
     # 格式: XXXX更新：名称：file_id  密码：pwd
     # 注：
@@ -519,14 +522,15 @@ def _entry_short_id(entry_name: str) -> tuple[str, str]:
     把 entry_name 解析为 (前缀, 数字串)，用于模糊匹配下载/产物文件名。
     例: 'JM1066' -> ('JM', '1066')
         'JM:1074' -> ('JM', '1074')   —— 冒号归一为 JM
+        'python93:7' -> ('python', '937') —— 数字中间夹冒号（页面写法），去冒号拼接
         'WP330' -> ('WP', '330')  —— 实际文件名前缀为 外篇330
         'python873' -> ('python', '873')  —— 实际为 python学习材料873
     """
-    m = re.match(r"^(JM:?|WP|python)(\d+)$", entry_name)
+    m = re.match(r"^(JM:?|WP|python)(\d+(?::\d+)?)$", entry_name)
     if not m:
         return (entry_name, "")
     prefix = m.group(1).rstrip(":")  # 'JM:' -> 'JM'
-    return (prefix, m.group(2))
+    return (prefix, m.group(2).replace(":", ""))
 
 
 _ENTRY_DATE_RE = re.compile(r"^(\d{2})(\d{2})更新$")

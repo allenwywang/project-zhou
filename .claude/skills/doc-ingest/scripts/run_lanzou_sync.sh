@@ -23,5 +23,30 @@ if ! /opt/homebrew/bin/7z >/dev/null 2>&1 && ! command -v 7z >/dev/null 2>&1; th
   echo "[错误] 找不到 7z（brew install p7zip）"; exit 3
 fi
 
-exec env -u PYTHONPATH PATH="/opt/homebrew/bin:/usr/bin:/bin" \
+# 1) 主同步（坚果云 → 蓝奏云 → 下载 → 转 MD → 归档 → 验证）
+env -u PYTHONPATH PATH="/opt/homebrew/bin:/usr/bin:/bin" \
      /usr/bin/python3 sync.py "$@"
+sync_rc=$?
+
+# 2) 系列管线：C++ / Python 两系列的日期、Markdown、资料库 PDF（带配图）、书稿与 EPUB。
+#    sync.py 已把新 PDF 归档进资料库并刷新坚果云快照，这里只做增量。
+#    退出码约定：0 全成功；4 同步成功但系列管线失败。
+if [ ! -f series_update.py ]; then
+  echo "[WARN] 未找到 series_update.py，跳过系列管线"
+  exit $sync_rc
+fi
+echo
+echo "=== 系列管线（C++ / Python） ==="
+env -u PYTHONPATH PATH="/opt/homebrew/bin:/usr/bin:/bin" \
+     /usr/bin/python3 series_update.py
+series_rc=$?
+
+if [ $sync_rc -ne 0 ]; then
+  echo "[WARN] 同步退出码 $sync_rc（系列管线退出码 $series_rc）"
+  exit $sync_rc
+fi
+if [ $series_rc -ne 0 ]; then
+  echo "[FAIL] 系列管线失败（退出码 $series_rc），同步本身已完成"
+  exit 4
+fi
+exit 0
