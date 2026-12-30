@@ -276,13 +276,15 @@ def cmd_extract(args):
         return 2
 
     best = None
+    best_rank = None
     for line in log_path.read_text(encoding="utf-8").splitlines():
         try:
             rec = json.loads(line)
         except Exception:
             continue
         path = rec.get("path") or ""
-        if TARGET_BIZ not in path:
+        # __biz 在 URL 里可能是 %3D%3D 编码形态，直接字面匹配会漏掉最新一条请求
+        if TARGET_BIZ not in path and TARGET_BIZ.rstrip("=") not in urllib.parse.unquote(path):
             continue
         q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
         cred = {k: (v[0] if v else "") for k, v in q.items()}
@@ -291,7 +293,12 @@ def cmd_extract(args):
         cred["__biz"] = cred.get("__biz") or TARGET_BIZ
         cred["user_agent"] = rec.get("ua") or ""
         cred["pass_ticket"] = cred.get("pass_ticket", "")
-        best = cred
+        # 必须取「最新」的一条：日志里常留着上一轮的陈旧会话，
+        # 用旧 key 去 getmsg 会直接 ret=-3（会话已过期）。同时间戳优先带 pass_ticket 的。
+        rank = (float(rec.get("ts") or 0),
+                1 if cred.get("pass_ticket") else 0)
+        if best_rank is None or rank > best_rank:
+            best, best_rank = cred, rank
 
     if not best:
         log(f"记录文件里没找到带凭据的请求（需含 __biz={TARGET_BIZ} 且带 uin/key）")

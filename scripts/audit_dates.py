@@ -41,7 +41,7 @@ def main():
         print(f"[FAIL] 知识库目录不存在: {kb}")
         return 1
 
-    files = [p for p in kb.iterdir() if p.is_file() and p.suffix in (".md", ".pdf")]
+    files = [p for p in kb.rglob("*") if p.is_file() and p.suffix in (".md", ".pdf")]
     numbered, early, legacy = collections.defaultdict(list), [], []
     for p in files:
         if not N.is_new_style(p.stem):

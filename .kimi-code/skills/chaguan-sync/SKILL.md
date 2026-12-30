@@ -167,7 +167,7 @@ env -u PYTHONPATH /usr/bin/python3 .kimi-code/skills/chaguan-sync/scripts/verify
 
 ```bash
 cp /tmp/chaguan_review/<stem>/md.fixed.md \
-   "/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/<stem>.md"
+   "/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/JM系列/<YY>/<stem>.md"
 ```
 
 ### 阶段 6：修规则（仅当问题跨多文件同模式复现）
@@ -175,7 +175,7 @@ cp /tmp/chaguan_review/<stem>/md.fixed.md \
 单个文件的怪段落 → 就地修 MD。
 **多个文件以同一模式出错** → 那是排版规则的缺陷，需要改规则，且必须：
 
-1. 同步改 `scripts/md_layout.py` **和** `历史学习资料/历史学习/scripts/format_chaguan_md.py`
+1. 同步改 `scripts/md_layout.py` **和** `历史学习资料/历史学习/ops/scripts/format_chaguan_md.py`
 2. 两边同时 bump `RULE_VERSION`
 3. 跑 `scripts/test_md_layout.py`，退出码非 0 不得继续
 4. 跑 `.kimi-code/skills/chaguan-sync/scripts/precheck.py --all` 对比存量库命中率，确认没引入新误报
@@ -188,11 +188,12 @@ cp /tmp/chaguan_review/<stem>/md.fixed.md \
 
 ## 已知陷阱
 
+- **年份分层（2026-12-02 起）**：知识库 `JM系列/`、`公众号直采/` 按年分子目录；`precheck.py`/`export_review.py`/`audit_dates.py` 已递归扫描，改脚本勿用单层 `glob("*.md")`。
 - **源 PDF 里没有段落信息**。实测：PDF 文本层几乎无空行（0.19%）、无缩进，全是左对齐硬折。
   排版规则完全靠「行尾标点」推断段落。**不要**以为源 PDF 的空行能当段落边界。
 - **`：` `；` 在 `TERMINATORS` 里** → 引导句（如「综上所述：」）会被断成悬空独立段落。
   这是最常见的待查形态（存量库 10.2% / 300 处），但**约一成是作者本来的「引导+列举列表」，不是缺陷**。
-- **94 篇早期文章无 JM 编号**（`JM早期文章`）→ `convert_batch` 的「按 JM 编号跳过已存在」对它们**不生效**，每次同步都会被重转**覆盖**，人工修复会被抹掉。复查发现某篇早期文章被覆盖，要说明这一点。
+- **早期文章（`JM早期文章`）已于 2026-12-01 全部迁出 JM系列**（当前 0 篇）；`convert_batch` 的「按 JM 编号跳过已存在」对无编号文章不生效，若再现会被重转**覆盖**，人工修复会被抹掉。复查发现某篇早期文章被覆盖，要说明这一点。
 - **知识库 MD 里的姓名已替换为占位符**（如 `{{PERSON_xxxx}}`），源 PDF 里是**原文姓名**——**不要**把 PDF 文本写回 MD，只用 MD 自身字符序列做守恒基线。
 - **部分早期文章是图片版**（无文本层），MD 来自历史 OCR 批处理。此时 `src.txt` 会写明「无可用源物理行」，判据更弱，存疑时倾向于不动。
 - **`_qc_report.json` 记的是 PDF 原名**，MD 用的是新命名（`YY.MM月-JMxxx-标题`），脚本已按 JM 编号回查。

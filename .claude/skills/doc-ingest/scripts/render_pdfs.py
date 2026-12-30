@@ -67,7 +67,7 @@ def inline_images(md_text, base_dir):
         b64 = base64.b64encode(open(p, "rb").read()).decode()
         return f"data:{mime};base64,{b64}"
 
-    return re.sub(r"!\[[^\]]*\]\((_attachments/[A-Za-z0-9_.\-]+)\)",
+    return re.sub(r"!\[[^\]]*\]\(((?:\.\./)?_attachments/[A-Za-z0-9_.\-]+)\)",
                   lambda m: f"![]({repl(m)})", md_text)
 
 
@@ -130,7 +130,8 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="最多处理 N 篇（0=不限）")
     args = ap.parse_args()
 
-    mds = sorted(glob.glob(os.path.join(MD_DIR, "*.md")))
+    # 公众号直采目录按发布年分层（AGENTS.md §4.5），必须递归扫。
+    mds = sorted(glob.glob(os.path.join(MD_DIR, "**", "*.md"), recursive=True))
     if args.limit:
         mds = mds[:args.limit]
     n_new = n_skip = n_fail = 0
@@ -149,6 +150,11 @@ def main():
             base = os.path.basename(md)
             stem = base[:-3]
             meta, body = parse_frontmatter(open(md, encoding="utf-8").read())
+            # 只渲染公众号管线自己的 MD（source=mp.weixin.qq.com）；
+            # 个人站管线的 MD（source=zlsdcg.com）由 zlsdcg_render_pdfs.py 负责。
+            src = (meta.get("source") or "")
+            if src and not src.startswith("https://mp.weixin.qq.com"):
+                continue
             year = year_of(stem, meta)
             out_dir = os.path.join(ARCHIVE_ROOT, ACCOUNT, year)
             os.makedirs(out_dir, exist_ok=True)
@@ -156,7 +162,8 @@ def main():
             if os.path.exists(pdf_path) and not args.force:
                 n_skip += 1
                 continue
-            html_body = md_to_html(inline_images(body, MD_DIR))
+            # 图片引用相对 MD 所在目录解析（分层后为 ../_attachments/）。
+            html_body = md_to_html(inline_images(body, os.path.dirname(md)))
             meta_line = " · ".join(
                 x for x in (meta.get("date"), meta.get("author"), ACCOUNT) if x)
             html = HTML_TMPL.format(title=meta.get("title", stem),

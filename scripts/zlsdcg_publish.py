@@ -42,7 +42,7 @@ def main():
     if not approved:
         print("没有批准入库的新文章")
         return 0
-    used_stems = {path.stem for path in KB.glob("*.md")}
+    used_stems = {path.stem for path in KB.rglob("*.md")}
     manifest = []
     if args.publish:
         manifest = json.loads((WORK / "publish_manifest.json").read_text(encoding="utf-8"))
@@ -105,15 +105,18 @@ def main():
         published = []
         for item in manifest:
             source = Path(item["staging_md"])
-            destination = KB / (item["stem"] + ".md")
+            destination = KB / str(item["year"]) / (item["stem"] + ".md")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            expected_text = source.read_text(encoding="utf-8").replace(
+                "](_attachments/", "](../_attachments/")
             if destination.exists():
-                if destination.read_bytes() != source.read_bytes():
+                if destination.read_text(encoding="utf-8") != expected_text:
                     raise RuntimeError(f"target conflict, no overwrite: {destination}")
                 item["publish_status"] = "existing_identical"
             else:
                 # exclusive creation prevents accidental replacement on rerun
                 with destination.open("x", encoding="utf-8") as handle:
-                    handle.write(source.read_text(encoding="utf-8"))
+                    handle.write(expected_text)
                 item["publish_status"] = "created"
             item["knowledge_path"] = str(destination)
             published.append(item)

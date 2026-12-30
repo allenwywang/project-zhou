@@ -15,8 +15,8 @@ description: project-zhou 茶馆项目核心技能，统管全部内容同步、
 
 ```
 raw/articles/茶馆杂谈/
-├── JM系列/      ← 蓝奏云管线产出（1250 篇，命名 YY.MM月-JMxxx-标题）
-└── 公众号直采/   ← 微信管线 1026 + zlsdcg 个人站 1678 ≈ 2704 篇（YYYYMMDD_标题，图片在 _attachments/）
+├── JM系列/      ← 蓝奏云管线产出（按年份分 2019–2026 子目录，命名 YY.MM月-JMxxx-标题）
+└── 公众号直采/   ← 微信管线 + zlsdcg 个人站共用（按年份分 2016–2026 子目录，YYYYMMDD_标题，图片在 _attachments/）
 ```
 
 ## 技能位置
@@ -85,6 +85,7 @@ Python《副教主倒灶》两系列做日期、MD、带配图资料库 PDF、�
 - **坚果云密码**：最多重试 3 次，超限直接 raise（防 30 分钟封禁）
 - **失败不推进锚点**：`last_sync_date` 只在全部成功时推进，失败条目下次自动重试
 - **同编号不同标题 = 两篇不同文章**，不是重复；只有同编号且正文逐字相同才算重复副本
+- **年份子目录**：知识库 `JM系列/` 按年分 `2019`–`2026/`；输出 MD 按新命名年份写入对应子目录（`pdf_to_md.py`），预检/导出/审计一律递归扫描（2026-12-02 起）
 
 ### 验收（每次同步后必做）
 
@@ -135,7 +136,9 @@ VENV="$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest/services/wapi-venv/bin/pytho
 scripts/wechat_client_fetch.py extract                  # 用户点开文章后（30 分钟内）
 scripts/wechat_client_fetch.py fetch --since-days 35    # 回扫最近 35 天
 $VENV scripts/wechat_archive.py --content-only          # raw 断点自动跳存量
+env -u PYTHONPATH /usr/bin/python3 scripts/wechat_render_guard.py --mode pre   # 渲染前防重复守卫
 $VENV scripts/wechat_archive.py --render-only           # 目标 MD 已存在就早退
+env -u PYTHONPATH /usr/bin/python3 scripts/wechat_render_guard.py --mode post --expect-new <本轮新增文章数>
 $VENV scripts/trim_promo_tail.py                        # 未变更的 MD 跳过
 env -u PYTHONPATH /usr/bin/python3 scripts/render_pdfs.py
 env -u PYTHONPATH /usr/bin/python3 scripts/final_report.py
@@ -143,7 +146,70 @@ env -u PYTHONPATH /usr/bin/python3 scripts/final_report.py
 env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/wechat_backscan_reminder.py" mark-done
 ```
 
+### 剪藏兜底（直抓失败的几篇才用）
+
+直抓拿不到正文的少数篇（未删除、未违规但接口失败），可用腾讯文档剪藏补回：
+
+```bash
+export DOC_INGEST_WORKDIR=/Users/allenwywang/allen个人项目/project-zhou
+VENV="$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest/services/wapi-venv/bin/python"
+cd "$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest"
+$VENV scripts/wechat_clip_fallback.py --from-failed --dry-run   # 先看要补哪几篇
+$VENV scripts/wechat_clip_fallback.py --from-failed             # 真写盘
+$VENV scripts/wechat_clip_fallback.py --links-file links.txt     # 或指定链接清单
+```
+
+- 链路：`mcporter call tencent-docs scrape_url` → `scrape_progress` 轮询 → `get_content`；
+  写 `公众号直采/<YYYY>/YYYYMMDD_标题.md`，frontmatter 同 `wechat_archive.py`，台账 `data/wechat_archive/clipped.jsonl`。
+- 前置：链接必须带完整 `sn`/`chksm`（`articles.jsonl` 的 link 满足）；永久失效（删除/违规）不兜底。
+- 局限：**只有纯文字、无图片**；正文无段落换行；尾部带引流块与「(内容由腾讯文档AI生成…)」，靠 `trim_promo_tail.py` 清理；PDF 渲染缺图。
+- 已存在同名 MD 自动跳过（递归口径，与渲染器一致）。
+
+**收尾清理清单（每轮必做，漏一项就污染下一轮）**：
+
+```bash
+# 1) 撤销抓包期间的系统改动（凭据/正文都拿到后立刻做）
+pkill -f mp_req_logger.py; pkill -f "uvicorn app:app"      # 记录器与本地 API
+sudo cp /etc/hosts.mpbak /etc/hosts                          # 还原 hosts
+sudo security delete-certificate -c mitmproxy /Library/Keychains/System.keychain
+sudo ifconfig en0 -alias <每个微信 IP>                        # 撤销回环别名
+sudo pfctl -d                                               # 关掉 pf 重定向
+# 2) 复核：无残留
+grep -c weixin /etc/hosts; security find-certificate -c mitmproxy; ifconfig en0 | grep "inet 101\."
+```
+
+> 微信正文抓取依赖 hosts 劫持 + IP 别名 + 本地记录器；**还原 hosts/别名后正文通道即断**，
+> 下一轮 30 天回扫必须重新跑 `setup_mp_intercept.sh` 抓一次凭据，不能跳过。
+
 个人站 `prepare`/`publish` 开头只读检查 `data/wechat_archive/backscan_state.json`。状态缺失、损坏、满 30 天或时间在未来均提醒；提醒故障只输出 `[WARN]`，不阻断个人站同步。`WECHAT_BACKSCAN_STATE_FILE` 仅供隔离测试覆盖状态路径，日常不要设置。
+
+### 分层目录与三个已修的坑（2026-12-30 实测）
+
+**公众号直采目录已按发布年分层**（AGENTS.md §4.5）：MD 落 `公众号直采/<YYYY>/`，
+图片仍在 `公众号直采/_attachments/`，MD 内图片引用写 `../_attachments/`。
+微信侧四个脚本必须与知识库布局对齐，否则会重复入库：
+
+- `wechat_archive.py`：渲染目标 = `OBSIDIAN_DIR/<年>/`；**"目标 MD 已存在"必须递归查**
+  （`find_existing_md`）。只看顶层会把已归档的旧稿当成新文章重渲染——2026-12-30 曾因此
+  在顶层重复写入 1062 篇 2023~2025 旧稿（已逐篇核对年份目录存在同名副本后删除）。
+  渲染前后跑 `scripts/wechat_render_guard.py`（只读守卫）拦截这类事故。
+- `trim_promo_tail.py` / `render_pdfs.py` / `final_report.py`：扫 `**/*.md` 递归；
+  `render_pdfs.py` 只渲染 `source=mp.weixin.qq.com` 的 MD（个人站的 MD 归 zlsdcg 管线），
+  图片引用按 MD 所在目录解析（`../_attachments/`）。
+- `final_report.py` 的 `md_path_for()` 必须与渲染器同规则（`OBS/<年>/<name>.md`），
+  否则对账会误报"未归类"。
+
+**坑 1：`extract` 选到陈旧会话**。jsmonitor 请求里的 `__biz` 是 URL 编码形态，
+直接用 `TARGET_BIZ not in path` 判断会跳过它、命中上一轮旧会话的 key → 服务端 `ret=-3`。
+判定要同时匹配解码后的 biz，并按 `(ts, 有无 pass_ticket)` 取最新会话。
+
+**坑 2：诊断页 0 字节被当软限流**。`wechat_archive.py::_diagnose()` 必须关证书校验
+（`verify=False`，与 api 服务 `utils/http_client.py` 一致），否则 mp.weixin.qq.com 的证书链
+在本机不可验证 → 0 字节 → 无限指数退避（60→120→240→480s），一篇坏文章能拖住整队。
+单篇退避已封顶 120s、尝试 3 次后放弃并跳过（留待下一轮回扫）。
+
+**坑 3：`PAGE_MID` 误判验证页**。正常文章页（含违规页）也含 `PAGE_MID`，
+只有 `secitptpage/verify` 或（`PAGE_MID` 且无 `rich_media_content`）才是验证页。
 
 **不要用 `/usr/bin/python3` 跑 `--content-only` / `--render-only`**：渲染要 markdownify，
 缺了会在渲染阶段全量报错（正文已抓到，MD 却没生成，极易误判成"抓取失败"）。
@@ -193,7 +259,16 @@ scripts/run_zlsdcg_sync.sh publish   # 合并决定→暂存→图片本地化�
 ```
 
 脚本本体在 `project-zhou/scripts/zlsdcg_*.py`（**单一事实源，skill 不复制**），
-数据与报告在 `project-zhou/data/zlsdcg_archive/`。规则细节见项目 `AGENTS.md` §5.6（全量）与 §5.7（增量）。
+数据与报告在 `project-zhou/data/zlsdcg_archive/`。规则细节见项目 `AGENTS.md` §5.6（全量）、§5.7（增量）、§5.8（增量锚点与判重自检）。
+
+**只同步新增**：`scripts/zlsdcg_increment.py` 维护锚点 `data/zlsdcg_archive/increment_state.json`
+（`known_ids`）。站内文章 id 不在锚点里才算新增，只有新增帖进人工复核批次
+（`review_scope.json`）；历史帖走机器判定或沿用上轮决定，不重复占用人工复核。
+
+**防回归闸门**：`scripts/zlsdcg_dedup_guard.py` 比对本轮与基线 `dedup_baseline.json` 的
+status 分布——精确重复跌超 5% 或复核量涨超 30% 即 `[FAIL]` 阻断 prepare（退出码 5），
+确认无误再用 `--accept` 更新基线。知识库侧任何批量改写（如外链→wikilink）都会让精确重复
+静默降级进人工复核，必须靠它拦住（2026-12-30 就是靠它发现 548 篇被误降级）。
 
 ### 语义复核（prepare 与 publish 之间）
 
@@ -209,6 +284,7 @@ scripts/run_zlsdcg_sync.sh publish   # 合并决定→暂存→图片本地化�
 ### 关键规则（违反即返工）
 
 - **知识库只收 MD、资料库只收 PDF**，同 stem；既有文件**绝不覆盖**（同名冲突会抛错）
+- **知识库按年份分层**（2026-12-02 起）：`JM系列/`、`公众号直采/` 按年分子目录；索引/判重/发布/验收必须递归（`rglob`）。发布落 `公众号直采/<年>/`，`publish` 改写 `_attachments/` 为 `../_attachments/`，`verify` 校验知识库图片可解析
 - **已归档文章不重复发布**：同一 wordpress_id 或同一来源链接已在知识库 → 判重复
   （纯图片文章无从比对、知识库副本被姓名脱敏改写导致哈希不等，这两种靠机械判重都兜不住）
 - **fetch 缓存必须失效**：站点新增文章会让分页整体错位，prepare 已自动把 `raw_pages/` 归档
@@ -263,7 +339,7 @@ scripts/backup_to_external.py   # 资料库 → /Volumes/My PSSD/文档资料/pr
 
 ## 深入参考
 
-- `references/lessons.md` — 11 条实战教训（200013 真相、抓包死路、验证页伪装、广告误伤、尾部饥饿、同名不同文、增量重跑的已归档判定等）
+- `references/lessons.md` — 实战教训全记录（200013 真相、抓包死路、验证页伪装、广告误伤、尾部饥饿、同名不同文、增量重跑的已归档判定、目录改版引发重复入库、wikilink 改写让精确重复静默降级、凭据提取选到陈旧会话等）
 - `references/variables.md` — 全部环境变量与接入新来源清单
 - 项目侧权威文档：`project-zhou/AGENTS.md`（蓝奏云 §4-§9、个人站 §5.6/§5.7、红线、调试指引）
 - 蓝奏云管线脚本本体在 `project-zhou/scripts/`（sync.py 等），本 skill 通过 `run_lanzou_sync.sh` 调用——单一事实源，勿复制

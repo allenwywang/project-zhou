@@ -140,7 +140,7 @@ WorkBuddy 注入的 sitecustomize 会把 mkdir 伪报 EEXIST。管线脚本用�
   根因就在这里。修好后队列从 31+ 篇降到正好 10 篇真新增。
 - 索引重复还会让 `state.json` 的 total_articles 虚高，对账等式全线错位。
 - 对账脚本不能拿"目录里 MD 总数"去套公众号管线的等式：`公众号直采/` 现在有
-  **两条管线**（公众号 + zlsdcg 个人站）共 2702 篇，必须按 frontmatter `source` 分开数。
+  **两条管线**（公众号 + zlsdcg 个人站；2026-12-30 共 2,774 篇），必须按 frontmatter `source` 分开数。
 
 **解释器纪律**：正文/渲染阶段要用 API venv（有 markdownify/bs4），PDF 用系统 python3。
 用错解释器时**正文其实抓成功了**（raw 已落盘），只是渲染阶段全量报错——
@@ -197,3 +197,79 @@ WorkBuddy 注入的 sitecustomize 会把 mkdir 伪报 EEXIST。管线脚本用�
 
 **连带**：批次与决定文件 ID 集必须完全相同（`finalize_review.py` 逐批校验），
 知识库一变就要重新生成批次并重新落决定；沿用旧决定前要核验证据仍成立。
+
+
+## 15. 目录改版当天，"已存在就跳过"就会变成批量重写（2026-12-30 微信通道）
+
+知识库 2026-12-02 起把 `公众号直采/` 改成按年分层（`公众号直采/<YYYY>/`），但微信管线的
+渲染器判断"这篇是否已归档"时只查**顶层扁平路径**。1062 篇 2023~2025 的旧稿因此全部
+"看起来不存在"，被当作新文章重渲染一遍，还写到顶层平铺目录里——现象是"同步后突然冒出
+一堆 23 年的文章"。
+
+**教训**：
+1. 任何"目标存在就跳过"的逻辑，只要知识库目录形态可能变化，就必须**递归查**（`find_existing_md` / `rglob`），
+   不能用平铺 `glob`。
+2. 目录形态是**跨管线契约**：微信侧 `wechat_archive.py` / `trim_promo_tail.py` / `render_pdfs.py` /
+   `final_report.py` 四件套必须与知识库布局同步改，`final_report.py` 的 `md_path_for()` 还要和渲染器同规则，
+   否则对账误报"未归类"。
+3. 事故处置顺序：先**隔离**（把重复副本移到 `data/wechat_archive/dup_flat_<日期>/`）而不是直接删，
+   确认每篇都有年份目录副本后再删；先修渲染器，再复跑验证"新增 0、跳过 N"。
+4. 防回归：新增 `scripts/wechat_render_guard.py`（只读守卫，渲染前后各跑一次）——
+   查顶层扁平 MD 数量、顶层与年份目录同名（重复入库的直接证据）、个人站 MD 是否被公众号管线改动、
+   渲染后写入量是否超出本轮预期新增。退出码 1 即阻断。
+
+## 16. 知识库侧批量改写，会让"精确重复"静默降级（2026-12-30 个人站）
+
+693 条待人工复核，但新增文章只有个位数——排查后确认：知识库 2026-12-25 跑过一次
+外链 → wikilink 改写（`raw_link_rewrite.py` + `second_pass.py`），而
+`scripts/zlsdcg_index_kb.py::to_plain_text` 的链接正则只认 `[文字](url)`，不认 `[[文字|标签]]`，
+于是改写后的知识库正文算出的哈希与站点正文不再相等，成批从 `duplicate_exact` 掉进复核集
+（2518 → 1985，548 篇受影响）。
+
+**教训**：
+1. 判重的哈希建立在"两侧正文规范化规则一致"的前提上；**知识库后处理会破坏这个前提**。
+2. 规范化器（`to_plain_text`）必须认识知识库侧所有改写形态：普通链接、wikilink、NFKC 之类。
+   加规则后命中从 1985 回到 2550。
+3. 不要用"复核量"当回归指标——它会掩盖真实问题。要盯 `duplicate_exact` 占比：
+   `scripts/zlsdcg_dedup_guard.py` 以基线对比，跌超 5% / 涨超 30% 即阻断 prepare。
+4. 批量改写知识库正文后，必须重跑 index/compare，而不是等下一轮增量自己暴露。
+
+## 17. 凭据提取选到"陈旧会话"，表现为服务端 ret=-3（2026-12-30 微信通道）
+
+`wechat_client_fetch.py extract` 取文件里最后一条匹配 `__biz` 的记录，但 jsmonitor 请求里的
+`__biz=MzkyNzUxNDUzNA%3D%3D` 是 URL 编码形态，直接字符串匹配会跳过它 → 命中上一轮
+（2026-11-23）的旧 key → 服务端一律 `ret=-3`，看起来像"会话过期"。
+
+**教训**：判断标识要**先解码再匹配**；多条候选按 `(ts, 有无 pass_ticket)` 取最新，而不是"最后一条"。
+另外微信 HTTPDNS 会绕过 `/etc/hosts`，必要时用 pf 强制回环（`rdr pass ... -> 127.0.0.1`），
+抓完必须 `pfctl -d` + 删 IP 别名 + 还原 hosts + 删 MITM CA。
+
+## 18. 诊断页 0 字节被当成"软限流"，一篇坏文章拖死整队（2026-12-30）
+
+`_diagnose()` 没关证书校验 → mp.weixin.qq.com 证书链本机不可验证 → 拿到 0 字节 →
+被归类为"临时软限流" → 60/120/240/480s 指数退避，一篇就能卡 15 分钟。
+同一批还有 `PAGE_MID` 被写进 `SOFT_MARKS`，而正常文章页（含违规页）都含 `PAGE_MID`，
+于是任何失败页都被当成验证页整队暂停。
+
+**教训**：诊断请求必须 `verify=False`（与 api 服务一致）；"验证页"判据要收紧到
+`secitptpage/verify` 或（`PAGE_MID` 且无 `rich_media_content`）；单篇退避要封顶（现为 120s / 3 次），
+坏文章跳过即可，下轮 30 天回扫自然会再试。
+
+## 19. 漏掉 `DOC_INGEST_WORKDIR`，整套对账数字都是错的（2026-12-30）
+
+微信脚本默认读 `~/.doc-ingest/data/wechat_archive`，而本项目数据在
+`project-zhou/data/wechat_archive`。不带这个环境变量时：抓的是旧站、对比的是旧目录，
+报告里出现"70 篇""未归类 2 篇"这类完全对不上的数字，排查方向被带偏好几轮。
+
+**教训**：本项目所有微信脚本（extract / fetch / wechat_archive / trim / render_pdfs / final_report）
+一律显式带 `DOC_INGEST_WORKDIR=<项目根>`；AI 会话里再叠加 `env -u PYTHONPATH`（避免宿主注入的
+sitecustomize 伪报 EEXIST）。这两条前缀应视为微信管线的执行铁律。
+
+## 20. 直抓失败的文章，用腾讯文档剪藏兜底（2026-12-30）
+
+微信正文接口对少数篇（未删除、未违规，但接口失败）拿不到内容。腾讯文档剪藏能补回**纯文字**：
+`scrape_url` → `scrape_progress` 轮询 → `get_content`。
+
+**教训**：兜底只补"直抓失败且非永久失效"的少数篇，不要拿它当主通道——剪藏**没有图片**、
+正文无段落换行、尾部带引流块与「(内容由腾讯文档AI生成…)」。链接必须带完整 `sn`/`chksm`。
+脚本 `scripts/wechat_clip_fallback.py`，台账 `data/wechat_archive/clipped.jsonl`，已存在同名 MD 自动跳过。

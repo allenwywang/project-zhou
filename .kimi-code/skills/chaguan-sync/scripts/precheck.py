@@ -112,11 +112,19 @@ def body_paragraphs(text):
     return out
 
 
+def _find_md(md_dir, name):
+    """在 md_dir 下递归找同名 MD（年份子目录分层）。"""
+    p = md_dir / name
+    if p.is_file():
+        return [p]
+    return sorted(md_dir.rglob(name))
+
+
 def resolve_scope(md_dir, names):
     """确定待查文件范围。"""
     if names:
-        found = [md_dir / n for n in names if (md_dir / n).is_file()]
-        missing = [n for n in names if not (md_dir / n).is_file()]
+        found = [p for n in names for p in _find_md(md_dir, n)]
+        missing = [n for n in names if not _find_md(md_dir, n)]
         if missing:
             print("[WARN] 指定文件不存在: %s" % ", ".join(missing))
         return found, "显式指定"
@@ -136,7 +144,7 @@ def resolve_scope(md_dir, names):
                 num = naming.extract_jm_num(f)
                 if num is None:
                     continue
-                for p in md_dir.glob("*.md"):
+                for p in md_dir.rglob("*.md"):
                     if naming.extract_jm_num(p.stem) == num:
                         files.append(p)
                         break
@@ -145,7 +153,7 @@ def resolve_scope(md_dir, names):
         except Exception as e:
             print("[WARN] 读 _qc_report.json 失败: %s" % e)
 
-    return sorted(md_dir.glob("*.md")), "全库扫描（未找到本次转换清单）"
+    return sorted(md_dir.rglob("*.md")), "全库扫描（未找到本次转换清单）"
 
 
 def analyze(path, max_para=DEFAULT_MAX_PARA, min_para=DEFAULT_MIN_PARA):
@@ -221,7 +229,7 @@ def main():
 
     names = [n.strip() for n in args.names.split(",") if n.strip()]
     if args.all:
-        files = sorted(md_dir.glob("*.md"))
+        files = sorted(md_dir.rglob("*.md"))
         scope = "全库扫描（--all 强制）"
     else:
         files, scope = resolve_scope(md_dir, names)

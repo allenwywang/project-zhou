@@ -748,8 +748,8 @@ def verify_completeness(
 
     md_stems = set()
     if markdown_dir.exists():
-        for p in markdown_dir.iterdir():
-            if p.is_file() and p.suffix.lower() == ".md":
+        for p in markdown_dir.rglob("*.md"):
+            if p.is_file():
                 md_stems.add(p.name)
 
     per_entry = [_check_entry_status(e, download_stems, md_stems) for e in target]

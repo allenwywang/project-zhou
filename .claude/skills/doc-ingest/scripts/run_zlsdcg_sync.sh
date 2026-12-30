@@ -62,7 +62,17 @@ prepare)
   run_py  zlsdcg_index_kb.py
   run_wapi zlsdcg_process.py   --prepare
   run_py  zlsdcg_compare.py
+  # 增量锚点：划出「本轮新增帖子」，人工复核批次只装新增条目。
+  run_py  zlsdcg_increment.py
   run_py  zlsdcg_compact_review.py
+  # 判重状态分布自检：知识库侧格式改写（如外链->wikilink）会让 duplicate_exact
+  # 静默降级、把本应精确重复的文章推进 review_* 人工队列，必须在 publish 前拦住。
+  run_py  zlsdcg_dedup_guard.py; GUARD_RC=$?
+  if [ "$GUARD_RC" -eq 1 ]; then
+    echo "[错误] 判重状态分布异常（疑似知识库格式改写导致精确重复降级），已阻断；确认无误可加 --accept 重跑"; exit 5
+  elif [ "$GUARD_RC" -ne 0 ]; then
+    echo "[错误] 判重状态自检无法完成（退出码 $GUARD_RC），已阻断"; exit 5
+  fi
   echo
   echo "[下一步] 语义复核：批次在 $WORK/semantic_batches/，"
   echo "         决定写到 $WORK/review_decisions/semantic-<NNN>.json（ID 集须与批次完全一致），"

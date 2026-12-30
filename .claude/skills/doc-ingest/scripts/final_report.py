@@ -59,11 +59,15 @@ def md_path_for(article):
     """文章对应的 MD 目标路径（渲染器用它命名，故此处必须同规则）。"""
     ts = article.get("publish_time") or 0
     try:
-        stamp = datetime.datetime.fromtimestamp(int(ts)).strftime("%Y%m%d")
+        dt = datetime.datetime.fromtimestamp(int(ts))
+        stamp = dt.strftime("%Y%m%d")
+        year = dt.strftime("%Y")
     except Exception:
         stamp = ""
+        year = ""
     name = f"{stamp}_{safe_title((article.get('title') or '无标题').strip())}.md"
-    return OBS / name
+    # 公众号直采目录按发布年分层（AGENTS.md §4.5）。
+    return (OBS / year / name) if year else (OBS / name)
 
 
 def pipe_of(source):
@@ -121,7 +125,8 @@ def main():
                     if stable_id(a["link"]) not in fails and stable_id(a["link"]) not in ads]
 
     # MD 与图片
-    mds = list(OBS.glob("*.md"))
+    # 公众号直采目录按发布年分层（AGENTS.md §4.5），统计必须递归。
+    mds = list(OBS.rglob("*.md"))
     imgs = list((OBS / "_attachments").glob("*")) if (OBS / "_attachments").is_dir() else []
     img_names = {p.name for p in imgs}
     # 同一目录有多条管线（公众号直采 + zlsdcg 个人站），按 source 分开统计
@@ -132,7 +137,7 @@ def main():
     empty_md = 0
     for md in mds:
         t = md.read_text(encoding="utf-8", errors="replace")
-        for m in re.findall(r"!\[[^\]]*\]\(_attachments/([^)]+)\)", t):
+        for m in re.findall(r"!\[[^\]]*\]\((?:\.\./)?_attachments/([^)]+)\)", t):
             if m not in img_names:
                 missing_imgs += 1
         if len(t) < 200 and "视频卡片" not in t and "纯媒体" not in t:

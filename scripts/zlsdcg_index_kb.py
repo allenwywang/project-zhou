@@ -6,8 +6,8 @@
     data/zlsdcg_archive/kb_index.json          逐条索引（含原文正文，供离线比对）
     data/zlsdcg_archive/kb_index_summary.json  汇总统计与同名不同正文报告
 
-索引范围：
-    知识库 茶馆杂谈/JM系列/*.md、茶馆杂谈/公众号直采/*.md
+索引范围（年份分层，必须 rglob 递归遍历）：
+    知识库 茶馆杂谈/JM系列/**/*.md、茶馆杂谈/公众号直采/**/*.md
     资料库 周老师的茶馆四代目/<年>/*.pdf（只取文件名、路径、日期，不读正文）
 
 设计约定：
@@ -50,6 +50,11 @@ _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
 _YAML_LINE_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$")
 _URL_RE = re.compile(r"https?://[^\s<>()\"']+", re.I)
 _IMG_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+# Obsidian wikilink：[[目标|显示文字]] 取显示文字，[[目标]] 取目标。
+# 2026-12-25 知识库批量把外链改写成 wikilink，旧 to_plain_text 不识别 [[...]]，
+# 正文里残留 "raw/articles/...|显示文字" 片段，导致站点正文哈希与知识库正文哈希失配，
+# 本应精确重复的文章掉出 duplicate_exact、被迫人工复核。故在 _LINK_RE 之前先归一 wikilink。
+_WIKI_RE = re.compile(r"\[\[([^\]\|]*)(?:\|([^\]]*))?\]\]")
 _LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _AUTOLINK_RE = re.compile(r"<https?://[^>]+>", re.I)
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
@@ -106,11 +111,24 @@ def strip_leading_h1(body: str) -> str:
     return body
 
 
+def _wiki_repl(m) -> str:
+    """wikilink 归一：[[目标|显示文字]] → 显示文字；[[目标]] → 目标。"""
+    target = (m.group(1) or "").strip()
+    display = (m.group(2) or "").strip()
+    if display:
+        return display
+    # 无显示文字时目标串原文照取；其中的 _ * ~ ` 会被后续 emphasis / 行内代码
+    # 规则吃掉，先做占位保护，归一结束后统一还原。
+    return (target.replace("_", "\x01").replace("*", "\x02")
+            .replace("~", "\x03").replace("`", "\x04"))
+
+
 def to_plain_text(md: str) -> str:
     """去 markdown 语法/图片/URL，保留真实段落与链接文本。"""
     s = _HTML_COMMENT_RE.sub("", md)
     s = _FENCE_RE.sub("", s)
     s = _IMG_RE.sub("", s)
+    s = _WIKI_RE.sub(_wiki_repl, s)
     s = _LINK_RE.sub(r"\1", s)
     s = _AUTOLINK_RE.sub("", s)
     s = _URL_RE.sub("", s)
@@ -119,6 +137,8 @@ def to_plain_text(md: str) -> str:
     s = _TABLE_SEP_RE.sub("", s)
     s = _MD_PREFIX_RE.sub("", s)
     s = _EMPHASIS_RE.sub("", s)
+    # 还原 wikilink 目标串的占位保护字符
+    s = s.replace("\x01", "_").replace("\x02", "*").replace("\x03", "~").replace("\x04", "`")
     return s
 
 
@@ -169,7 +189,7 @@ def index_markdown(collection: str, directory: Path):
     records = []
     if not directory.is_dir():
         return records
-    for path in sorted(directory.glob("*.md")):
+    for path in sorted(directory.rglob("*.md")):
         text = path.read_text(encoding="utf-8", errors="replace")
         meta, body = split_frontmatter(text)
         body = strip_leading_h1(body)
@@ -269,7 +289,7 @@ def main():
 
     md_records, per_collection = [], {}
     for name, directory in MD_COLLECTIONS:
-        files = sorted(directory.glob("*.md")) if directory.is_dir() else []
+        files = sorted(directory.rglob("*.md")) if directory.is_dir() else []
         recs = index_markdown(name, directory)
         per_collection[name] = {
             "directory": str(directory),

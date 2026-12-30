@@ -35,6 +35,16 @@ def main():
               and (row["status"] != "candidate_new"
                    or row["nearest"] and row["nearest"]["body_similarity"] >= .90
                    or row["site_exact_body_ids"])]
+    # 只同步新增：增量锚点（scripts/zlsdcg_increment.py）划出本轮新增帖子，
+    # 人工复核批次只装新增条目；历史帖若状态异常由 finalize 走机器判定/沿用上轮决定。
+    scope_file = WORK / "review_scope.json"
+    if scope_file.is_file():
+        scope = json.loads(scope_file.read_text(encoding="utf-8"))
+        new_ids = set(scope.get("new_ids") or [])
+        review = [row for row in review if row["id"] in new_ids]
+        historical = scope.get("historical_review_ids") or []
+        (WORK / "historical_review_ids.json").write_text(
+            json.dumps(historical, ensure_ascii=False, indent=2), encoding="utf-8")
     batches = []
     for start in range(0, len(review), 25):
         payload = []
@@ -74,7 +84,11 @@ def main():
                            "相同长正文不在输入重复展开；normalized_text_equal 表示比较口径正文完全一致。"
                            "differences 含新增/删除的上下文，按是否实质内容差异判断。\n")
         (WORK / "workers" / f"semantic-{i:03d}-task.md").write_text(task, encoding="utf-8")
-    print(json.dumps({"review_total": len(review), "batches": len(batches)}, ensure_ascii=False))
+    print(json.dumps({"review_total": len(review), "batches": len(batches),
+                      "historical_review": len(scope.get("historical_review_ids") or [])}
+                     if scope_file.is_file() else
+                     {"review_total": len(review), "batches": len(batches)},
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

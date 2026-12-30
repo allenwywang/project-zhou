@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "data" / "zlsdcg_archive"
 KB = Path("/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/公众号直采")
+KB_ROOT = Path("/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈")
 EXCLUDE_FILE = ROOT / "scripts" / "zlsdcg_exclude.json"
 
 
@@ -29,11 +30,19 @@ def excluded_rules():
 def published_articles():
     """知识库中已归档文章的标识索引：wordpress_id 与来源链接 -> 文件路径。"""
     mapping = {}
-    for path in KB.glob("*.md"):
+    for path in KB.rglob("*.md"):
         try:
-            head = path.read_text(encoding="utf-8")[:600]
+            head = path.read_text(encoding="utf-8")
         except OSError:
             continue
+        # 只取 YAML frontmatter：12-25 日期复核在部分文件里加了很长的 date_note，
+        # 会把 wordpress_id/source 挤出前 600 字（2119、6994 因此被误报缺失决定）。
+        if head.startswith("---"):
+            end = head.find("\n---", 3)
+            if end > 0:
+                head = head[:end]
+        else:
+            head = head[:600]
         identifier = re.search(r'^wordpress_id:\s*"?(\d+)"?\s*$', head, re.M)
         if identifier:
             mapping.setdefault(identifier.group(1), str(path))
@@ -41,6 +50,50 @@ def published_articles():
         if source:
             mapping.setdefault(source.group(1), str(path))
     return mapping
+
+
+def previous_decisions():
+    """上一轮已验收的复核决定（history/<日期>/review_decisions.json，取最新一轮）。
+
+    增量模式下历史帖不进入人工复核队列，改由这里承接上轮判定。
+    """
+    history = WORK / "history"
+    if not history.is_dir():
+        return {}, ""
+    rounds = sorted(p for p in history.iterdir() if p.is_dir() and (p / "review_decisions.json").is_file())
+    if not rounds:
+        return {}, ""
+    latest = rounds[-1]
+    try:
+        data = json.loads((latest / "review_decisions.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, ""
+    return data, latest.name
+
+
+def kb_by_basename():
+    """知识库文件名 -> 文件路径（知识库已按年份分层，旧证据路径会失效，
+    承接上轮判定时用文件名重新定位证据）。"""
+    mapping = {}
+    for path in KB_ROOT.rglob("*.md"):
+        mapping.setdefault(path.name, str(path))
+    return mapping
+
+
+def kb_by_title():
+    """知识库文件标题（去掉日期前缀）-> 文件路径，用于旧证据文件被改名时重新定位。"""
+    mapping = {}
+    for path in KB_ROOT.rglob("*.md"):
+        stem = path.stem
+        stem = re.sub(r"^[\d]{4,8}[_\-]?", "", stem).strip()
+        if stem:
+            mapping.setdefault(stem, str(path))
+    return mapping
+
+
+def norm_title(text):
+    """标题归一化：去掉标点与空白，只比实质文字。"""
+    return re.sub(r"[\W_]+", "", text or "")
 
 
 def main():
@@ -107,6 +160,58 @@ def main():
                                 "confidence": 1.0, "evidence_path": evidence,
                                 "reason": "同一 wordpress_id/来源链接已在知识库归档（增量重跑不重复发布）"}
         archived += 1
+    # 增量承接：历史帖子（本轮不新增）若落入复核队列，不进人工队列，
+    # 沿用上一轮已验收的判定。证据路径消失时不承接，交给下面的默认判定。
+    carry, carry_round = previous_decisions()
+    basenames = kb_by_basename() if carry else {}
+    titles = kb_by_title() if carry else {}
+    carried = 0
+    for row in results:
+        if row["id"] in decisions:
+            continue
+        prior = carry.get(str(row["id"])) or carry.get(row["id"])
+        prior = prior if isinstance(prior, dict) else {}
+        prior_duplicate = prior.get("decision") == "duplicate"
+        evidence = prior.get("evidence_path") or ""
+        if evidence and ":" not in evidence and not Path(evidence).exists():
+            # 证据文件被年份分层迁移或改名，按文件名/标题重新定位。
+            evidence = (basenames.get(Path(evidence).name)
+                        or titles.get(re.sub(r"^[\d]{4,8}[_\-]?", "",
+                                             Path(evidence).stem).strip()) or "")
+        if not evidence and prior_duplicate:
+            # 旧证据彻底失效：退到本轮最近匹配。同标题的知识库副本优先，
+            # 否则要求相似度达标。
+            nearest = row.get("nearest") or {}
+            near_path = nearest.get("path") or ""
+            same_title = False
+            if near_path:
+                stem = re.sub(r"^[\d]{4,8}[_\-]?", "", Path(near_path).stem).strip()
+                same_title = norm_title(stem) == norm_title(row.get("title") or "")
+            if near_path and (same_title or (nearest.get("body_similarity") or 0) >= 0.90):
+                evidence = near_path
+        if prior_duplicate and evidence:
+            decisions[row["id"]] = {"id": row["id"], "decision": "duplicate",
+                                    "confidence": prior.get("confidence", 0.9),
+                                    "evidence_path": evidence,
+                                    "reason": f"沿用上轮（{carry_round}）已验收判定："
+                                              + str(prior.get("reason", "")),
+                                    "carried_over_from": carry_round}
+            carried += 1
+        elif prior_duplicate:
+            decisions[row["id"]] = {"id": row["id"], "decision": "uncertain",
+                                    "confidence": prior.get("confidence", 0.5),
+                                    "evidence_path": "",
+                                    "reason": f"上轮（{carry_round}）判为重复，但知识库已找不到对应证据，"
+                                              "保守保留待确认",
+                                    "carried_over_from": carry_round}
+            carried += 1
+        elif prior:
+            decisions[row["id"]] = {"id": row["id"], "decision": "uncertain",
+                                    "confidence": prior.get("confidence", 0.5),
+                                    "evidence_path": "",
+                                    "reason": f"上轮（{carry_round}）判定为新增，保守保留待确认",
+                                    "carried_over_from": carry_round}
+            carried += 1
     review_ids = {row["id"] for row in results if row["status"] != "candidate_new"
                   or row["nearest"] and row["nearest"]["body_similarity"] >= 0.90
                   or row["site_exact_body_ids"]}
@@ -176,6 +281,7 @@ def main():
         encoding="utf-8")
     print(json.dumps({"total": len(decisions), "counts": counts,
                       "already_archived": archived, "excluded": excluded,
+                      "carried_over": carried, "carry_round": carry_round,
                       "uncertain_kept_new": len(uncertain)}, ensure_ascii=False, indent=2))
     return 0
 

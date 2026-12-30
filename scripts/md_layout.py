@@ -6,7 +6,7 @@
 
 双份实现约定
 - 本模块 = project-zhou 转换器侧实现。
-- 历史学习知识库另持一份 ``scripts/format_chaguan_md.py``（负责存量批处理
+- 历史学习知识库另持一份 ``ops/scripts/format_chaguan_md.py``（负责存量批处理
   与全量验收）。两份规则由 ``scripts/test_md_layout.py`` 的黄金样本逐例比对，
   任一侧改动导致输出不一致即测试失败，防止规则漂移。
 - 改动规则时两侧必须同步，并同时 bump RULE_VERSION。

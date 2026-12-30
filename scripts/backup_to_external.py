@@ -2,8 +2,11 @@
 """手动增量备份：本机资料库 -> 外置盘。
 
 用法（必须由用户挂载外置盘后手动执行）：
-    python3 scripts/backup_to_external.py            # 增量同步 + 同步后校验
+    python3 scripts/backup_to_external.py            # 增量同步 + 同步后校验（默认旧盘 My PSSD 路径与旧目录 DIR_MAP）
     python3 scripts/backup_to_external.py --check    # 只读体检，不写入
+    # 外置备份盘一号 s01-5gbps（目录名已与本地一致，用恒等映射）：
+    #   python3 scripts/backup_to_external.py --identity-map --backup "/Volumes/s01-5gbps/文档资料/project zhou/周老师茶馆历史文档"
+    #   （--check 为只读校验；注意官方 sync 只复制缺失文件，不覆盖 different、不删除 extra）
 
 约定：
     - 外置盘未挂载或备份根目录不存在时直接报错退出，绝不自动创建根路径
@@ -111,7 +114,11 @@ def main(argv=None):
                         help="source library root")
     parser.add_argument("--backup", default=str(BACKUP),
                         help="backup root on the external drive")
+    parser.add_argument("--identity-map", action="store_true",
+                        help="do not apply legacy DIR_MAP directory renames "
+                             "(for backups such as s01 that already use current directory names)")
     args = parser.parse_args(argv)
+    dir_map = {} if args.identity_map else DIR_MAP
 
     source = Path(args.source)
     backup = Path(args.backup)
@@ -140,7 +147,10 @@ def main(argv=None):
 
     mapped = {}
     for rel, path in sorted(src_files.items()):
-        target_rel = map_rel(rel)
+        parts = list(rel.parts)
+        if parts:
+            parts[0] = dir_map.get(parts[0], parts[0])
+        target_rel = Path(*parts)
         if target_rel in mapped:
             print("[WARN] source path collision after mapping: {0}".format(target_rel))
             continue

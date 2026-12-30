@@ -86,7 +86,9 @@ def find_cut_line(lines):
 def main():
     force = "--force" in sys.argv
     os.makedirs(BACKUP, exist_ok=True)
-    files = sorted(glob.glob(os.path.join(D, "*.md")))
+    # 公众号直采目录按发布年分层（AGENTS.md §4.5），必须递归扫全目录，
+    # 否则只看顶层会漏掉 <年份>/ 下的文章。
+    files = sorted(glob.glob(os.path.join(D, "**", "*.md"), recursive=True))
     n_cut = n_keep = n_skip = n_foreign = 0
     # 增量：记住每个 MD 上次处理时的 (mtime, size)，未变更的跳过，不再全库扫描。
     state = {}
@@ -104,7 +106,8 @@ def main():
             state = {}
     logf = open(LOG, "a", encoding="utf-8")
     for f in files:
-        name = os.path.basename(f)
+        # 状态键用相对路径：分层后顶层与子目录可能出现同名文件。
+        name = os.path.relpath(f, D)
         # 只处理公众号管线自己的 MD（frontmatter source 是 mp.weixin.qq.com）。
         # 公众号直采目录是两条管线共用的：个人站管线的 MD（source=zlsdcg.com）
         # 归它自己管，公众号管线不得改写。
@@ -137,7 +140,9 @@ def main():
         if new == orig:
             n_keep += 1
             continue
-        shutil.copy2(f, os.path.join(BACKUP, name))
+        backup_path = os.path.join(BACKUP, name)
+        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+        shutil.copy2(f, backup_path)
         with open(f, "w", encoding="utf-8") as fh:
             fh.write(new)
         n_cut += 1

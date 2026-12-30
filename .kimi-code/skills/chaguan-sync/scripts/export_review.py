@@ -166,7 +166,8 @@ def build_para_map(md_text, pdf_path):
 def export(name, out_dir, with_src=True):
     md_path = JM_MD_DIR / name
     if not md_path.is_file():
-        md_path = MARKDOWN_DIR / name
+        hits = sorted(JM_MD_DIR.rglob(name))
+        md_path = hits[0] if hits else MARKDOWN_DIR / name
     if not md_path.is_file():
         raise SystemExit("[FAIL] MD 不存在: %s" % name)
 

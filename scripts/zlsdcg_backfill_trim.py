@@ -38,7 +38,7 @@ def main():
     args = parser.parse_args()
 
     records = []
-    for path in sorted(KB.glob("*.md")):
+    for path in sorted(KB.rglob("*.md")):
         text = path.read_text(encoding="utf-8")
         head = text[:800]
         source = re.search(r'^source:\s*"([^"]+)"\s*$', head, re.M)

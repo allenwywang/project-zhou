@@ -128,8 +128,9 @@ class PdfConverter:
 
         # 按 JM 编号预扫已存在的 MD（新命名不带 JM 前缀，不能用文件名直接比对），
         # 已转换过的历史文件直接跳过，避免每次同步重复生成一份。
+        # 必须递归：知识库 JM系列/ 自 2026-12-02 按年份分 2019–2026 子目录。
         existing_nums = set()
-        for p in output_dir.glob("*.md"):
+        for p in output_dir.rglob("*.md"):
             num = naming.extract_jm_num(p.stem)
             if num is not None:
                 existing_nums.add(num)
@@ -200,7 +201,13 @@ class PdfConverter:
         title = pdf_path.stem.strip()
         md_stem = namer(pdf_path.stem) if namer else None
         md_filename = (md_stem or sanitize_filename(title)) + ".md"
-        md_path = (output_dir or OUTPUT_DIR) / md_filename
+        target_dir = output_dir or OUTPUT_DIR
+        if md_stem:
+            year = naming.year_of(md_stem)
+            if year is not None:
+                target_dir = target_dir / str(year)
+        md_path = target_dir / md_filename
+        md_path.parent.mkdir(parents=True, exist_ok=True)
 
         # 双引擎提取
         pl_pages, pl_total = self._extract_pdfplumber(pdf_path)

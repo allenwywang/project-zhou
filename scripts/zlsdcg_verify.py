@@ -57,11 +57,21 @@ def main():
                 issues.append(f"{item['id']}: nonlocal/missing image {image}")
         pdf = ARCHIVE / item["year"] / (item["stem"] + ".pdf")
         if not args.pre_publish:
-            kb_md = KB / (item["stem"] + ".md")
+            kb_md = KB / str(item["year"]) / (item["stem"] + ".md")
+            if not kb_md.is_file():
+                hits = sorted(KB.rglob(item["stem"] + ".md"))
+                kb_md = hits[0] if hits else kb_md
             if not kb_md.is_file():
                 issues.append(f"{item['id']}: knowledge MD missing")
-            elif kb_md.read_bytes() != md.read_bytes():
-                issues.append(f"{item['id']}: published MD differs from staging")
+            else:
+                expected_kb_text = md.read_text(encoding="utf-8").replace(
+                    "](_attachments/", "](../_attachments/")
+                kb_text = kb_md.read_text(encoding="utf-8")
+                if kb_text != expected_kb_text:
+                    issues.append(f"{item['id']}: published MD differs from staging")
+                for image in re.findall(r"!\[[^]]*\]\(([^)]+)\)", kb_text):
+                    if image.startswith("http") or not (kb_md.parent / image).is_file():
+                        issues.append(f"{item['id']}: KB image missing {image}")
             if not pdf.is_file() or pdf.stat().st_size < 1000 or pdf.read_bytes()[:5] != b"%PDF-":
                 issues.append(f"{item['id']}: PDF missing/invalid")
                 continue

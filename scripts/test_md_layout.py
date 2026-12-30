@@ -18,7 +18,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).parent
 ALLEN_PROJECTS = SCRIPTS.parent.parent
-KB_SCRIPTS = ALLEN_PROJECTS / "历史学习资料" / "历史学习" / "scripts"
+KB_SCRIPTS = ALLEN_PROJECTS / "历史学习资料" / "历史学习" / "ops" / "scripts"
 KB_RAW = ALLEN_PROJECTS / "历史学习资料" / "历史学习" / "raw" / "articles" / "茶馆杂谈" / "JM系列"
 
 sys.path.insert(0, str(SCRIPTS))
@@ -166,11 +166,15 @@ EXISTING = [
     "26.10月-JM1141-秦楚之争（63）.md",
     "21.02月-JM151-刘禅投降事出有因.md",
     "25.06月-JM908-能力问题（下）.md",
-    "19.10月-JM早期文章-时间的玫瑰.md",
-    "20.07月-JM早期文章-陈孔立先生，我来告诉你章念驰错在哪.md",
+    "19.11月-JM1-宏观政策不关你事.md",
+    "26.12月-JM1159-抬高交易成本.md",
 ]
 for name in EXISTING:
     p = KB_RAW / name
+    if not p.is_file():
+        hits = sorted(KB_RAW.rglob(name))
+        if hits:
+            p = hits[0]
     if not p.is_file():
         check("存量幂等 " + name[:22], False, "文件不存在")
         continue

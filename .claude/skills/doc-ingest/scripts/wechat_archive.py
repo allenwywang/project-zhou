@@ -54,6 +54,30 @@ OBSIDIAN_DIR = os.environ.get(
 )
 IMG_DIR = os.path.join(OBSIDIAN_DIR, "_attachments")
 
+# 公众号直采目录自 2026-12-02 起按发布年分层（AGENTS.md §4.5）：
+# MD 落 OBSIDIAN_DIR/<YYYY>/，图片仍集中在 OBSIDIAN_DIR/_attachments/，
+# 因此 MD 里的图片引用必须写成 ../_attachments/xxx。
+IMG_REL_PREFIX = "../_attachments/"
+
+
+def year_dir(dt):
+    """按发布年分层的目标子目录（与知识库现有布局一致）。"""
+    d = os.path.join(OBSIDIAN_DIR, dt.strftime("%Y"))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def find_existing_md(fname):
+    """递归查找同名 MD。
+
+    目录已按年分层，只看顶层会把已归档的文章当成新文章重渲染
+    （2026-12-30 曾因此把 2023~2025 的旧稿在顶层重写 1062 篇）。
+    """
+    for root, _dirs, files in os.walk(OBSIDIAN_DIR):
+        if fname in files:
+            return os.path.join(root, fname)
+    return None
+
 PAGE = 20              # 每页请求的发布组数
 LIST_INTERVAL = 30     # 列表页间隔（秒）
 # 正文间隔（秒）。正文走 mp.weixin.qq.com/s/ 公开页、不带账号凭据，
@@ -301,7 +325,7 @@ def save_raw(rec, data):
 PERMANENT_MARKS = ("此内容因违规无法查看", "该内容已被发布者删除", "此内容因违规无法查看",
                    "内容已删除", "该公众号已迁移", "此帐号已被屏蔽")
 SOFT_MARKS = ("环境异常", "完成验证", "去验证", "频繁", "繁忙", "稍后再试",
-              "secitptpage/verify", "PAGE_MID")  # 验证页由 JS 渲染，无文字特征
+              "secitptpage/verify")  # 验证页由 JS 渲染，无文字特征
 
 
 def _diagnose(url, tag):
@@ -313,7 +337,10 @@ def _diagnose(url, tag):
     """
     try:
         from curl_cffi import requests as cfq
-        r = cfq.get(url, impersonate="chrome120", timeout=40)
+        # mp.weixin.qq.com 的证书链在本机不可完整验证（与正文服务一致），
+        # 必须 verify=False，否则诊断永远因 TLS 失败而返回 unknown，
+        # 违规/删除文章会被误判成软限流并无限退避。
+        r = cfq.get(url, impersonate="chrome120", timeout=40, verify=False)
         html = r.text or ""
     except Exception as e:
         log(f"      诊断抓取失败：{e}")
@@ -325,7 +352,10 @@ def _diagnose(url, tag):
 
     if any(m in html for m in PERMANENT_MARKS):
         return "permanent"
-    if "secitptpage/verify" in html or "PAGE_MID" in html:
+    # PAGE_MID 在正常文章页里也有（JS 变量），不能单独当验证页证据；
+    # 只有既没有验证标记、又没有正文容器时才算验证页。
+    if "secitptpage/verify" in html or (
+            "PAGE_MID" in html and "rich_media_content" not in html):
         log(f"      诊断页 {len(html)} 字节 → 安全验证页")
         return "verify"
     soft = [m for m in SOFT_MARKS if m in html]
@@ -362,7 +392,7 @@ def content_phase(deadline):
         if time.time() > deadline:
             log("正文阶段到达时限，剩余稍后续跑")
             return
-        for attempt in range(4):
+        for attempt in range(3):
             try:
                 j = _request("POST", "/api/article", body={"url": rec["link"]}, timeout=180)
             except Exception as e:
@@ -409,7 +439,9 @@ def content_phase(deadline):
                 # unknown/soft：按软限流退避
                 log(f"      → 判定为临时软限流，退避 {backoff}s 后重试")
                 time.sleep(backoff)
-                backoff = min(backoff * 2, 1800)
+                # 单篇退避封顶 120s：坏文章（如空响应）不应拖住整条队列，
+                # 下一轮 30 天回扫还会再试它。
+                backoff = min(backoff * 2, 120)
                 interval = max(interval, 12)
                 continue
 
@@ -513,7 +545,7 @@ def html_to_md(content_html):
         src = img.get("data-src") or img.get("src") or ""
         local = _download_image(src) if src else None
         if local:
-            img.attrs = {"src": f"_attachments/{local}", "alt": img.get("alt", "")}
+            img.attrs = {"src": f"{IMG_REL_PREFIX}{local}", "alt": img.get("alt", "")}
         else:
             img.attrs = {"src": src, "alt": img.get("alt", "")}
 
@@ -580,9 +612,10 @@ def render_one(rec, data, force=False):
     # 增量：目标 MD 已存在就直接返回，不再转换正文、不再查图片。
     # （原先先转换后判断，等于每轮把全库文章重解析一遍。）
     fname = f"{dt.strftime('%Y%m%d')}_{_safe_title(title)}.md"
-    dest = os.path.join(OBSIDIAN_DIR, fname)
-    if os.path.exists(dest) and not force:
-        return dest
+    dest = os.path.join(year_dir(dt), fname)
+    existing = find_existing_md(fname)
+    if existing and not force:
+        return existing
 
     html = data.get("content") or ""
     body = ""
@@ -602,7 +635,7 @@ def render_one(rec, data, force=False):
             local = _download_image(cover)
             if local:
                 body = (f"> 本文为视频卡片，无正文文本。封面：\n\n"
-                        f"![](_attachments/{local})")
+                        f"![]({IMG_REL_PREFIX}{local})")
             else:
                 body = "> 本文为视频卡片，无正文文本。"
         else:
@@ -644,6 +677,7 @@ def render_phase(force=False):
     n_new = n_skip = n_bad = n_media = n_ads = 0
     arts = load_articles()
     known_ads = ad_ids()
+    t0 = time.time()
     for rec in arts:
         p = raw_path(rec["link"])
         if not os.path.exists(p):
@@ -654,14 +688,18 @@ def render_phase(force=False):
         try:
             payload = json.load(open(p, encoding="utf-8"))
             data = payload.get("data") or {}
-            before = set(os.listdir(OBSIDIAN_DIR)) if os.path.isdir(OBSIDIAN_DIR) else set()
             dest = render_one(rec, data, force=force)
-            after = set(os.listdir(OBSIDIAN_DIR))
             if dest is None:
                 n_ads += 1
                 continue
             base = os.path.basename(dest)
-            if base and base in after and (base not in before or force):
+            # 跳过时 render_one 返回的是既有文件（mtime 未变），
+            # 因此按 mtime 判断本轮是否真的写了新文件。
+            try:
+                fresh = os.path.getmtime(dest) >= t0 - 2
+            except OSError:
+                fresh = False
+            if base and fresh:
                 n_new += 1
             else:
                 n_skip += 1
@@ -686,7 +724,8 @@ def status():
     raws = [a for a in arts if os.path.exists(raw_path(a["link"]))]
     mds = 0
     if os.path.isdir(OBSIDIAN_DIR):
-        mds = len([f for f in os.listdir(OBSIDIAN_DIR) if f.endswith(".md")])
+        for root, _dirs, files in os.walk(OBSIDIAN_DIR):
+            mds += len([f for f in files if f.endswith(".md")])
     imgs = len(os.listdir(IMG_DIR)) if os.path.isdir(IMG_DIR) else 0
     st = load_state()
     print(json.dumps({

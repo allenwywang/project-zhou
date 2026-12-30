@@ -38,6 +38,15 @@ UPSTREAM_IPS = [
     "101.91.22.114", "101.227.133.172", "101.91.40.80",
     "101.89.49.42", "61.151.226.28", "101.89.49.171",
 ]
+# 可用环境变量覆盖：MP_UPSTREAM_IPS（逗号分隔）、MP_UPSTREAM_SRC_PORT（固定源端口，
+# 配合 pf 的 rdr 规则避免转发流量被再次重定向回本机形成回环）
+_env_ips = os.environ.get("MP_UPSTREAM_IPS", "").strip()
+if _env_ips:
+    UPSTREAM_IPS = [x.strip() for x in _env_ips.split(",") if x.strip()]
+try:
+    UPSTREAM_SRC_PORT = int(os.environ.get("MP_UPSTREAM_SRC_PORT", "0"))
+except ValueError:
+    UPSTREAM_SRC_PORT = 0
 UPSTREAM_HOST = "mp.weixin.qq.com"
 
 CRED_KEYS = ("__biz", "uin", "key", "pass_ticket", "appmsg_token")
@@ -140,15 +149,23 @@ def forward(raw_req: bytes, host_header: str, tls: bool):
     last_err = None
     for ip in UPSTREAM_IPS:
         sock = None
+        raw_sock = None
         try:
+            if UPSTREAM_SRC_PORT:
+                raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                raw_sock.settimeout(25)
+                raw_sock.bind(("0.0.0.0", UPSTREAM_SRC_PORT))
+                raw_sock.connect((ip, 443 if tls else 80))
+            else:
+                raw_sock = socket.create_connection((ip, 443 if tls else 80), timeout=25)
             if tls:
                 ctx = ssl.create_default_context()
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
-                raw = socket.create_connection((ip, 443), timeout=25)
-                sock = ctx.wrap_socket(raw, server_hostname=UPSTREAM_HOST)
+                sock = ctx.wrap_socket(raw_sock, server_hostname=UPSTREAM_HOST)
             else:
-                sock = socket.create_connection((ip, 80), timeout=25)
+                sock = raw_sock
             sock.sendall(raw_req)
             out = _relay(sock)
             try:
@@ -158,11 +175,12 @@ def forward(raw_req: bytes, host_header: str, tls: bool):
             return out
         except Exception as e:
             last_err = e
-            if sock:
-                try:
-                    sock.close()
-                except Exception:
-                    pass
+            for closer in (sock, raw_sock):
+                if closer:
+                    try:
+                        closer.close()
+                    except Exception:
+                        pass
             continue
     raise last_err or RuntimeError("upstream unreachable")
 

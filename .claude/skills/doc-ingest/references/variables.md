@@ -18,7 +18,7 @@
 | `WECHAT_API_BASE` | `http://localhost:5001` | wechat-download-api 服务地址 |
 | `CONTENT_INTERVAL` | `13`（代码内）；实践建议 `8` | 正文抓取间隔秒数（自适应下限 6s） |
 | `VERIFY_PAUSE` | `900` | 触发安全验证页后的整队暂停秒数（实测 14 分钟冷却） |
-| `OBSIDIAN_ARCHIVE_DIR` | `历史学习资料/历史学习/raw/articles/茶馆杂谈/公众号直采` | MD 输出目录 |
+| `OBSIDIAN_ARCHIVE_DIR` | `/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/公众号直采`（代码内为绝对路径） | MD 输出目录 |
 
 ## 阶段 1 凭据捕获
 
@@ -34,6 +34,13 @@
 |---|---|---|
 | `PDF_ARCHIVE_ROOT` | `project-zhou/周老师茶馆历史文档` | PDF 资料库根（落 `<号名>/YYYY/`） |
 | `TRIM_TARGET_DIR` | 同 `OBSIDIAN_ARCHIVE_DIR` | trim 与 render_pdfs 共用的 MD 源目录 |
+
+## 剪藏兜底（wechat_clip_fallback.py）
+
+| 变量 | 默认值 | 用途 |
+|---|---|---|
+| `MCPORTER` | `mcporter` | 腾讯文档剪藏 CLI |
+| `CLIP_TASK` | `tencent-docs` | 剪藏任务名 |
 
 ## 服务端（wechat-download-api）
 

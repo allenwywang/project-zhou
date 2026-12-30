@@ -172,7 +172,7 @@
 
 6. **不得在本流程中改 `md_layout.py` 的规则**，除非问题在**多个文件上以同一模式复现**。
    规则改动必须：
-   - 同步改 `scripts/md_layout.py` **和** 知识库侧 `历史学习/scripts/format_chaguan_md.py`
+   - 同步改 `scripts/md_layout.py` **和** 知识库侧 `历史学习/ops/scripts/format_chaguan_md.py`
    - 两边同时 bump `RULE_VERSION`
    - 跑 `scripts/test_md_layout.py`，退出码非 0 不得继续
 
