@@ -99,7 +99,10 @@ data/completeness_report.json     # by_status / missing / sequence_gaps
 
 **茶馆公众号日常归档默认走管线 C 个人站**。本管线只在个人站入口每 30 天提醒后人工执行，范围最近 35 天；提醒不自动抓包，个人站并非公众号的 100% 完整快照。
 
-> **2026-11-30 实测补充**：新版微信 HTTPDNS 直连会绕过 hosts 劫持。凭据捕获完整前置 = setup_mp_intercept.sh（已含 IPv6 双记录与双栈记录器）+ 若记录器仍零请求，追加 pf 回环重定向（见故障速查表）。抓完立即 `cleanup_mp_intercept.sh` + `sudo route delete -host <IP>` ×9 + `sudo pfctl -d`。
+> **2026-12-30 实测补充（取代 2026-11-30 那条）**：新版微信 HTTPDNS 直连会绕过 hosts 劫持，
+> 靠 **en0 本地 IP 别名 + mitmproxy CA** 才能捕获到凭据请求。这套「抓包路由」已固化成
+> `scripts/wechat_intercept.sh setup|cleanup`（含 pf 规则顺序、CA 安装、别名、记录器、收尾还原），
+> **不要**再临时手写 /tmp 脚本。pf 回环重定向（`rdr`）对本机出站无效，别再试（见下方台账）。
 
 前置：启动本地解析服务
 `cd <skill>/services/wechat-download-api/src && env RSS_POLL_INTERVAL=86400 nohup ../wapi-venv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 5001 > server.log 2>&1 &`（服务本体在 skill `services/` 内）
@@ -133,8 +136,14 @@ export DOC_INGEST_WORKDIR=/Users/allenwywang/allen个人项目/project-zhou
 cd "$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest"
 VENV="$DOC_INGEST_WORKDIR/.claude/skills/doc-ingest/services/wapi-venv/bin/python"
 
-scripts/wechat_client_fetch.py extract                  # 用户点开文章后（30 分钟内）
-scripts/wechat_client_fetch.py fetch --since-days 35    # 回扫最近 35 天
+scripts/wechat_client_fetch.py fetch --since-days 35    # ① 探测：现有凭据还能用就直接跑（成功就不必抓包）
+#   凭据 TTL 约 30 分钟（实测：11:58 抓的凭据 14:45 再用即 ret=-3），所以多数轮次这里都会失败；
+#   失败即走 ② 抓包刷新（人工只需「在微信里点开一篇」，其余全自动）：
+#   sudo bash scripts/wechat_intercept.sh setup      # hosts+CA+IP 别名+记录器（并重启微信）
+#   → 用户在微信里点开一篇公众号文章
+#   scripts/wechat_client_fetch.py extract           # 30 分钟内提取
+#   sudo bash scripts/wechat_intercept.sh cleanup    # 立刻还原 hosts/别名/CA
+scripts/wechat_client_fetch.py fetch --since-days 35    # ② 回扫最近 35 天
 $VENV scripts/wechat_archive.py --content-only          # raw 断点自动跳存量
 env -u PYTHONPATH /usr/bin/python3 scripts/wechat_render_guard.py --mode pre   # 渲染前防重复守卫
 $VENV scripts/wechat_archive.py --render-only           # 目标 MD 已存在就早退
@@ -188,17 +197,14 @@ $VENV scripts/wechat_clip_fallback.py --links-file links.txt     # 或指定链�
 
 ```bash
 # 1) 撤销抓包期间的系统改动（凭据/正文都拿到后立刻做）
-pkill -f mp_req_logger.py; pkill -f "uvicorn app:app"      # 记录器与本地 API
-sudo cp /etc/hosts.mpbak /etc/hosts                          # 还原 hosts
-sudo security delete-certificate -c mitmproxy /Library/Keychains/System.keychain
-sudo ifconfig en0 -alias <每个微信 IP>                        # 撤销回环别名
-sudo pfctl -d                                               # 关掉 pf 重定向
+sudo bash scripts/wechat_intercept.sh cleanup    # 记录器 + IP 别名 + hosts + CA 一次撤干净
+pkill -f "uvicorn app:app"                      # 本地解析服务（可选停）
 # 2) 复核：无残留
 grep -c weixin /etc/hosts; security find-certificate -c mitmproxy; ifconfig en0 | grep "inet 101\."
 ```
 
 > 微信正文抓取依赖 hosts 劫持 + IP 别名 + 本地记录器；**还原 hosts/别名后正文通道即断**，
-> 下一轮 30 天回扫必须重新跑 `setup_mp_intercept.sh` 抓一次凭据，不能跳过。
+> 下一轮 30 天回扫要么重新抓包，要么先用现有凭据直连探测（ret=-3 才需要人配合）。
 
 个人站 `prepare`/`publish` 开头只读检查 `data/wechat_archive/backscan_state.json`。状态缺失、损坏、满 30 天或时间在未来均提醒；提醒故障只输出 `[WARN]`，不阻断个人站同步。`WECHAT_BACKSCAN_STATE_FILE` 仅供隔离测试覆盖状态路径，日常不要设置。
 
@@ -237,6 +243,45 @@ grep -c weixin /etc/hosts; security find-certificate -c mitmproxy; ifconfig en0 
 同一篇文章在不同轮抓取里 link 字符串不同。凡是"跨轮要认得出同一篇"的地方
 （索引去重、raw 断点、失败/广告台账匹配）一律用 `mid+idx`；用整条 link 会导致
 每轮重抓存量（实测一次多抓 18 篇）、索引里堆重复记录。
+
+### 微信反爬对策台账（**经验性、会失效，不要在同一方法上反复试**）
+
+微信抓取是**对抗性**的：今天有效的姿势明天可能失效。因此本表是**唯一权威台账**，
+每次遇到新的反爬症状，**先查这张表**；同一方法**最多试两次**，仍失败就换思路
+（换入口 / 剪藏兜底 / 缩小范围 / 推迟到下一轮），**不要第三次重复试同一招**。
+
+**A. 已验证有效（2026-12-30 实测）**
+
+| 症状 | 手段 | 备注 |
+|---|---|---|
+| `ret=-3` 会话异常 | 用 `wechat_client_fetch.py extract` 刷新凭据；提取时**先 URL 解码再匹配 `__biz`**，并按 `(ts, 有无 pass_ticket)` 取最新会话 | 不解码会选中上一轮旧会话 key |
+| 凭据「看起来过期」 | **凭据 TTL 约 30 分钟**（实测 11:58 抓的凭据 14:45 再用即 ret=-3），所以每轮回扫基本都要重抓 | 别误判成"抓包姿势失效"反复换方法；到期就重抓 |
+| 抓包请求记不到（微信绕过 hosts） | `en0` 加**本地 IP 别名**指向微信服务端 IP + mitmproxy CA 加入系统钥匙串 | 微信 4.x 用 HTTPDNS，hosts 劫持无效 |
+| 正文抓取报 SSL 证书错误 | `curl_cffi` 用 `verify=False`（同 api 服务 `utils/http_client.py`） | 诊断页 0 字节会被当限流 |
+| 偶发「安全验证页」整队停 15 分钟 | 验证页判据收紧为 `secitptpage/verify` 或（`PAGE_MID` 且无 `rich_media_content`） | `PAGE_MID` 正常页也有 |
+| 单篇坏文章拖住整队 | 单篇退避封顶 120s、尝试 3 次后跳过 | 下一轮回扫自动重试 |
+| 少数篇正文永远拿不到 | 腾讯文档剪藏兜底 `wechat_clip_fallback.py`（纯文字、无图） | 需完整 `sn`/`chksm` 链接 |
+
+**B. 已试过且无效——不要再试**
+
+| 试过的方法 | 结果 |
+|---|---|
+| 只靠 `/etc/hosts` 劫持 `mp.weixin.qq.com` | 微信 HTTPDNS 直连绕过，零请求 |
+| pf `rdr` 回环重定向（`pfctl -f` + `rdr pass … -> 127.0.0.1`） | 对本机出站无效；且 pf 规则顺序错了直接 `Syntax error: pf rules not loaded`（translation 必须排在 filtering 前） |
+| `weixin.sogou.com` 搜索入口 | 返回空页 |
+| `profile_ext?action=home` 当列表入口 | 返回「验证」页（约 2KB），拿不到列表 |
+| 抓包时指望 `getmsg` 请求 | 日志里根本不走 getmsg，凭据在 jsmonitor/getainfo 等请求里 |
+| 抓包时缺 `pass_ticket` / `appmsg_token` | 实测**反而能通**（只 key+uin+biz 即 ret=0），不必强求全参 |
+| 缺 `sn`/`chksm` 的链接做剪藏 | 剪藏失败（必须完整链接） |
+| 用 `/usr/bin/python3` 跑 `--content-only`/`--render-only` | 缺 markdownify，渲染全量报错 |
+| 只改 `to_plain_text` 加 NFKC（微信侧无此问题） | 反而降低命中（属 zlsdcg 侧教训） |
+
+**C. 处置规则**
+
+1. 报错先归类：**凭据过期**（ret=-3，且距上次抓包已超约 30 分钟 → 直接重抓，别当成反爬升级）/ **风控限流**（软限流页）/ **文章不存在**（违规删除，永久失效，跳过并记 `failed.jsonl`）/ **本地脚本 bug**（诊断页 0 字节、误判验证页）。归错类就会把一次脚本 bug 当成反爬，然后开始瞎试。
+2. 同一方法第二次失败 → 停手，先读本表 A/B；换手段或推迟，不重复试。
+3. **每次新的症状或手段**，都要在本表登记「症状 → 手段 → 结论（有效/无效）」，并同步 `references/lessons.md`；否则下一轮会有人重复走同一条死路。
+4. 抓包相关的系统改动（hosts / CA / IP 别名 / pf）**当轮必须撤销**（`wechat_intercept.sh cleanup`），否则会污染下一轮并在 macOS 上留下后门式配置。
 
 ### 清洗规则（个性化处理，勿凭直觉改）
 
