@@ -45,6 +45,21 @@ if [ $sync_rc -ne 0 ]; then
   echo "[WARN] 同步退出码 $sync_rc（系列管线退出码 $series_rc）"
   exit $sync_rc
 fi
+
+# 3) 知识库 frontmatter 回填与校验（入库不留白）。
+#    JM Markdown 由 pdf_to_md.py 转出时不带 frontmatter，写作日期/来源要靠知识库侧
+#    jm_frontmatter_dates.py 按蓝奏云目录登记日推算。缺了就等于入库即漏填。
+#    退出码约定：0 全部合规；5 有 md 完全没有 frontmatter（同步本身已完成）。
+echo
+echo "=== 知识库 frontmatter 回填与校验 ==="
+env -u PYTHONPATH PATH="/opt/homebrew/bin:/usr/bin:/bin" \
+     /usr/bin/python3 backfill_frontmatter.py --apply
+fm_rc=$?
+if [ $fm_rc -ne 0 ]; then
+  echo "[FAIL] 知识库 frontmatter 校验未通过（退出码 $fm_rc），同步与系列管线已完成"
+  exit 5
+fi
+
 if [ $series_rc -ne 0 ]; then
   echo "[FAIL] 系列管线失败（退出码 $series_rc），同步本身已完成"
   exit 4

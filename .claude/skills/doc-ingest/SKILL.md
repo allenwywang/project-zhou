@@ -142,9 +142,28 @@ env -u PYTHONPATH /usr/bin/python3 scripts/wechat_render_guard.py --mode post --
 $VENV scripts/trim_promo_tail.py                        # 未变更的 MD 跳过
 env -u PYTHONPATH /usr/bin/python3 scripts/render_pdfs.py
 env -u PYTHONPATH /usr/bin/python3 scripts/final_report.py
+env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/backfill_frontmatter.py" --check   # 入库不留白
 # 整轮回扫和验收完成后才登记，否则下轮继续提醒：
 env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/wechat_backscan_reminder.py" mark-done
 ```
+
+### 入库不留白：frontmatter 回填与校验
+
+`pdf_to_md.py` 转出的 JM Markdown **不带 frontmatter**（写作日期、来源、编号都要另推算），
+落库后必须补齐，否则就是「入库即漏填」：
+
+```bash
+env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/backfill_frontmatter.py" --apply   # 回填 + 校验
+env -u PYTHONPATH /usr/bin/python3 "$DOC_INGEST_WORKDIR/scripts/backfill_frontmatter.py" --check   # 只校验
+```
+
+- `--apply` 会调用知识库侧 `ops/scripts/jm_frontmatter_dates.py --apply`：按蓝奏云目录登记日
+  与 PDF 定稿导出日推算写作日期，**只写没有 frontmatter 的文件**，已写好的不动（有备份）。
+- 校验扫描 `JM系列/`、`公众号直采/`、`系列/` 全部 Markdown：完全没有 frontmatter → `[FAIL]`（退出码 1）；
+  缺关键字段 → `[WARN]`（如 4 篇人工核校老文章没有 `source`）。
+- 已接进 `run_lanzou_sync.sh`（转换后自动 `--apply`，失败退出码 5）与 `run_zlsdcg_sync.sh publish`（发布后 `--check`）。
+- **陷阱**：不要在 `pdf_to_md.py` 里自己写 frontmatter——知识库侧脚本见到已有 frontmatter 会直接跳过，
+  日期就永远停在占位值。补齐只走上面这一步。
 
 ### 剪藏兜底（直抓失败的几篇才用）
 

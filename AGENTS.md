@@ -12,14 +12,14 @@
 
 **核心痛点**（决定很多"怪异"设计）：蓝奏云下载把 PDF 伪装成 `.exe`（文件头 `%PDF-`）绕过扫描；坚果云同 IP 累计 3 次密码错误即封禁；源页参数分三列（JM / python / WP），同一日期多列重复，最新条目永远在最后一列。
 
-**运行环境**：硬编码 macOS 路径，仅本机 `/Users/allenwywang/...` 可用。前提：`chrome` 通道、Homebrew `7z`、本机**只有 `python3`**。
+**运行环境**：硬编码 macOS 路径，仅本机 `/Users/allenwywang/...` 可用。前提：`chrome` 通道、`7z`、本机**只有 `python3`**。
 
 ## 2. 目录与文件清单
 
 ```
 project-zhou/
 ├── .claude/CLAUDE.md           # Claude 入口指针，不承载事实；冲突以本文为准
-├── .claude/skills/doc-ingest/  # 【核心技能】统管三管线；公众号管线脚本在此（~/.claude/skills/doc-ingest 为其软链）
+├── .claude/skills/doc-ingest/  # 【核心技能】统管三管线；公众号管线脚本在此
 ├── scripts/                    # sync.py（蓝奏云主控，§5.1）；pdf_to_md/md_layout/test_md_layout（§4.5/§6）；
 │                                # naming/audit_dates/archive_pdfs/backup_to_external（§4.7/§4.8）；
 │                                # zlsdcg_*.py（§5.6/§5.7）；wechat_backscan_reminder.py（§5.8）；
@@ -32,7 +32,7 @@ project-zhou/
 ```
 
 **对外输出**（仓库外）：
-- Markdown + `_qc_report.json` → `/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/JM系列/`（常量 `MARKDOWN_DIR`，与「公众号直采/」平行）。**只放 `.md` 不放 PDF**，**只收 JM 系列**（python/外篇/WP 只归档资料库），文件名 `YY.MM月-JMxxx-标题`（§4.7）。
+- Markdown + `_qc_report.json` → `/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/JM系列/`（常量 `MARKDOWN_DIR`）。**只放 `.md` 不放 PDF**，**只收 JM 系列**（python/外篇/WP 只归档资料库），文件名 `YY.MM月-JMxxx-标题`（§4.7）。
 - PDF 归档副本 → 仓库内 `周老师茶馆历史文档/`；外置盘（两盘）→ 各盘 `周老师茶馆历史文档` 资料库根（非仓库镜像，§4.8）。
 - 知识库 `茶馆杂谈/公众号直采/`（`YYYYMMDD_标题` 命名，PDF 同 stem 落资料库 `周先生的茶馆四代目/<年>/`）由**两条管线共用**：微信公众号直采（skill `doc-ingest`，source 为 `mp.weixin.qq.com`）与 zlsdcg 个人站（§5.6，source 为 `zlsdcg.com`）。两源常有同一篇文章，靠"目标文件已存在即跳过"去重，因此**统计该目录必须按 frontmatter `source` 分开数**。
 
@@ -42,7 +42,7 @@ project-zhou/
 
 ## 3. 运行时架构
 
-坚果云登录页 → 快照 → 解析 → Playwright 下载蓝奏云 → 解压 → `.exe` 改名 → 转 MD（仅 JM）→ 归档 PDF（按发布年入资料库，增量不覆盖）。实现在 `sync.py`（步骤见 §5.1）。
+坚果云登录页 → 快照 → 解析 → Playwright 下载蓝奏云 → 解压 → `.exe` 改名 → 转 MD（仅 JM）→ 归档 PDF（按发布年入资料库，增量不覆盖）。实现见 `sync.py`（§5.1）。
 
 ## 4. 关键约定（修改前必读）
 
@@ -76,7 +76,7 @@ project-zhou/
 
 ### 4.5 文件名与 Markdown 头
 
-- 输出 MD 文件名**优先用 `namer(pdf_stem)`**（`YY.MM月-JMxxx-标题`，§4.7）；无 namer 或返回 None 时退回 `re.sub(r'[\\/:*?"<>|]', '', pdf_stem)` 清理原名。
+- 输出 MD 文件名**优先用 `namer(pdf_stem)`**（`YY.MM月-JMxxx-标题`，§4.7）；无 namer 时退回 `re.sub(r'[\\/:*?"<>|]', '', pdf_stem)` 清理。
 - MD 头固定（`<title>`=PDF stem）：H1 标题 + 空行 + `> 来源：茶馆杂谈系列` + `> 原文件：<title>.pdf` + `---`（见 `pdf_to_md.py`）。
 
 **正文排版（2026-11-12 起，转换即排版）**：
@@ -84,7 +84,7 @@ project-zhou/
 - `pdf_to_md.py::_convert_light` 在 `write_text()` **之前**调 `md_layout.layout()`。门禁四项（字符守恒/有 H1/无三连空行/物理行不得原样输出）**失败抛 `[LAYOUT-FAIL]` 不落盘**（fail-close）。
 - 知识库侧 `ops/scripts/format_chaguan_md.py` 同规则，`test_md_layout.py` 逐例比对，`RULE_VERSION` 一致；**改规则两侧同步 + bump 版本号**。
 - **年份分层（2026-12-02）**：`JM系列/`、`公众号直采/` 按年分子目录；新 MD 按命名年份归入，扫描必须递归 `rglob`。
-- `--no-format` 仅供诊断。增强标记（`##`/`>`）属人工语义判断，不纳入自动转换。
+- `--no-format` 仅供诊断；增强标记（`##`/`>`）属人工语义判断，不纳入自动转换。
 
 ### 4.6 下载预检
 
@@ -144,14 +144,14 @@ python3 extract.py               # 只解压 茶馆杂谈文件同步/ 下的压
 python3 archive_pdfs.py [--dry-run]  # 只归档 PDF（--dry-run 只列待拷贝）
 python3 pdf_to_md.py [--auto|--mode light|medium|full]   # 默认 light（转换即排版）
 ```
-`--no-format` 仅诊断用；`medium`/`full` 当前降级到 light（预留接口）。
+`--no-format` 仅诊断用；`medium`/`full` 当前降级到 light。
 
 ### 5.3 显式依赖
 ```bash
 pip install playwright pdfplumber PyMuPDF
 brew install p7zip               # 7z 命令，需用于 .rar / .7z 以及 zip fallback
 ```
-`playwright install chromium` 可选——现役用 `channel="chrome"`（§7.5）。
+现役用 `channel="chrome"`（§7.5），无需另装 chromium。
 
 ### 5.4 外置盘备份（手动，需先挂载外置盘）
 
@@ -161,13 +161,15 @@ B="/Volumes/My PSSD/文档资料/project-zhou/周老师茶馆历史文档"  # �
 python3 backup_to_external.py --identity-map --backup "$B"         # 增量同步 + 复检
 python3 backup_to_external.py --identity-map --backup "$B" --check # 只读体检
 ```
-退出码：`0` 一致；`1` 有 missing 或 different；`2` 外置盘未挂载或备份根缺失（详见 §4.8）。
+退出码：`0` 一致；`1` 有 missing 或 different；`2` 外置盘未挂载（详见 §4.8）。
 
 ## 5.5 定期同步的标准执行流程（项目级 Skill）
 
-`.kimi-code/skills/chaguan-sync/` 是定期同步标准入口；用户说「同步一下」时加载。其 `precheck.py`、`export_review.py`、`verify_fix.py` 负责预检、导出比对材料、修复门禁，均需 `env -u PYTHONPATH /usr/bin/python3`；语义判据见该 skill 的 `references/layout_review_rubric.md`。
+`.kimi-code/skills/chaguan-sync/` 是定期同步标准入口；用户说「同步一下」时加载。其 `precheck.py`、`export_review.py`、`verify_fix.py` 负责预检、导出比对材料、修复门禁，均需 `env -u PYTHONPATH /usr/bin/python3`；判据见 `references/layout_review_rubric.md`。
 
 `sync.py`/skill 流程结束后由 `scripts/series_update.py` 做 C++/Python 两系列的日期、MD、带图 PDF、书稿与 EPUB 增量（新 PDF 原件登记式留底见 `series_repdf.py`）；**不要用 `--full` 例行重跑**；系列入库完整性用 `scripts/series_coverage_check.py` 核对（源 vs 库逐编号比对）。
+
+JM Markdown 落库须补 frontmatter（写作日期/来源由知识库侧脚本推算）：`scripts/backfill_frontmatter.py --apply` 回填并校验，已接入本链与个人站发布，失败退出码 5。
 
 ### 5.6 zlsdcg.com 个人站管线（茶馆公众号日常归档**主通道**，全量归档，增量见 §5.7）
 
@@ -232,7 +234,7 @@ python3 pdf_to_md.py --auto <small_test_dir>  # 走一遍整条转换
 
 - **坚果云密码封禁护栏**：`MAX_PWD_ATTEMPTS = 3`，超限必须 `raise` 让用户介入（无限重试会触发 IP 封禁）。
 - **不要直接运行 .exe**：`茶馆杂谈文件同步/` 里的 `.exe` 全部是 PDF 伪装。`rename_exe_to_pdf()` 之外**绝对不要**对这些文件做 `subprocess.run([...])`；碰到 `.exe` 一律先 `read(5) == b"%PDF-"` 判别。
-- **状态标记用 ASCII**：旧版 Windows GBK 下 Unicode 符号会崩，一律 `[OK]`/`[FAIL]`/`[WARN]`，**不要回退到 Unicode**。
+- **状态标记用 ASCII**：旧版 Windows GBK 下 Unicode 符号会崩，一律 `[OK]`/`[FAIL]`/`[WARN]`。
 - **路径硬编码**：`/Users/allenwywang/...` 是单人项目本机化设计，**不要擅自抽参数**；确要改时至少同步更新 `sync.py`、`pdf_to_md.py`、`download.py`、`extract.py` 的同一常量。
 - **Playwright → 本机 Chrome**：`channel="chrome"` 是已知选择（国内拉 chromium 太慢），改回默认写法前先确认网络可达。
 
@@ -271,7 +273,7 @@ AI 会话里统一用 `env -u PYTHONPATH /usr/bin/python3 sync.py`；本机 `/us
 ## 10. 版本/状态速览
 
 - 主推入口 `scripts/sync.py`；Markdown 只用 `light`（双引擎），转换即排版（§4.5）；归档**单目的地**（§4.7）；外置盘备份手动（§4.8）。
-- 历史补档部分 Markdown 仍有纯图片页 QC 警告，**原版 PDF 存档完整**——已知情况。编号完整性以 `audit_dates.py` 为准（10 处正文编号笔误是存量稳态）。
+- 历史补档 Markdown 仍有纯图片页 QC 警告，**原版 PDF 存档完整**——已知情况。编号完整性以 `audit_dates.py` 为准（10 处正文编号笔误是存量稳态）。
 - **zlsdcg 个人站**：2026-12-30 增量轮（源站 2716、复核 693、新增入库 20），验收 0 问题；此后按 §5.8 只同步新增并有判重自检。**公众号日常归档主通道，非 100% 完整快照**。
 - **微信回扫**：每 30 天提醒一次 35 天遗漏回扫（只读钩子，不阻断同步）；2026-12-30 轮已完成（35 天 70 篇、新增 60、对账未归类 0），细则见 skill「管线 B」。
 

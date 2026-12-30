@@ -99,6 +99,8 @@ PY
   run_py   zlsdcg_render_pdfs.py
   run_py   zlsdcg_verify.py             || exit 5
   run_py   zlsdcg_final_report.py
+  # 入库不留白：校验知识库全部 Markdown 的 frontmatter（发布写的那批必须带齐）
+  run_py   backfill_frontmatter.py --check || exit 5
   ;;
 
 *)
