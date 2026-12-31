@@ -52,6 +52,12 @@ def _strip_md(s: str) -> str:
     # 剔除脚注定义行（渲染器会转成参考文献列表，正文里不出现原样定义）
     s = re.sub(r"(?m)^\s*\[\^[^\]]+\]:.*$", "", s)
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)      # 图片
+    # Obsidian wiki 链接：渲染器 zlsdcg_render_pdfs.py 只输出显示名（无显示名取路径
+    # 末段、去 .md）。两侧规则不一致会让探针误报（2026-12-31 实测 2 篇被拦）。
+    s = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]",
+               lambda m: (m.group(2) or "").strip()
+               or re.sub(r"\.md$", "", m.group(1).strip().split("/")[-1]),
+               s)
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)   # 链接留文字
     s = re.sub(r"^\s{0,3}#{1,6}\s+", "", s, flags=re.M)  # 标题
     s = re.sub(r"^\s{0,3}>\s?", "", s, flags=re.M)   # 引用

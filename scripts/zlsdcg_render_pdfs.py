@@ -204,9 +204,9 @@ def render_inline(text, base_dir, warnings):
         原样打印进 PDF 交付物——反刷前必须堵掉。
         无显示名时取路径末段（去掉扩展名），与 Obsidian 显示规则一致。
         """
-        inner = m.group(1)
-        target, _, alias = inner.partition("|")
-        label = alias.strip() if alias.strip() else target.strip().split("/")[-1]
+        target = m.group(1)
+        alias = (m.group(2) or "").strip()
+        label = alias or target.strip().split("/")[-1]
         label = re.sub(r"\.md$", "", label)
         return stash(html.escape(label, quote=False))
 
