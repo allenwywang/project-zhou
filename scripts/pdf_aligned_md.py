@@ -94,28 +94,37 @@ def plan_image_placements(pdf_path: Path) -> list[dict]:
     return plan
 
 
-def _find_insert_pos(body_lines: list[str], anchor_text: str) -> Optional[int]:
+def _find_insert_pos(body_lines: list[str], anchor_text: str,
+                      start_after: int = 0) -> Optional[int]:
     """在正文行里定位锚点段落，返回应插入的行号（该段之后）。
 
     锚点匹配要点：PDF 文本块与 MD 段落**不是一一对应**——排版会把 PDF 的
     独立短块（如「21 的版本是：」）合并进段落（如「对于为什么过去买买买，
     然后卖卖卖21的版本是：」）。所以只能用**锚点尾部片段**去行内做包含匹配，
     不能要求整块相等。实测这正是最初锚点全落文末的原因。
+
+    start_after（单调递增约束）：同一锚点文本在全文可能重复（例：JM4 里
+    「中国经济周刊：」出现三次，分别对应 PDF 第 2/3/4 页的三张图）。若每次都
+    从行首找第一个匹配，图序会错乱。约束「本图的锚点必须出现在上一张图
+    锚点之后」，即可按出现次序自动消歧——这个约束成立是因为图在 PDF 里的
+    纵向顺序与锚点在 MD 里的出现顺序一致（2026-12-31 实测 JM4 验证）。
     """
     if not anchor_text:
         return None
     a = _norm(anchor_text)
-    if len(a) < 4:
+    # 短锚点也要能匹配（JM4 的「财经：」归一化后仅 3 字符，早期用 >=4
+    # 的下限导致它匹配失败、图序错位）。下限取 2，但要求锚点整体非空。
+    if len(a) < 2:
         return None
     # 从长到短试尾部片段：PDF 块越短越可能已被合并进段落
-    for length in (30, 20, 14, 10, 8, 6, 4):
+    for length in (30, 20, 14, 10, 8, 6, 4, 3, 2):
         if len(a) < length:
             continue
         probe = a[-length:]          # 尾部片段（更可能完整出现在合并后的段落里）
-        if len(probe) < 4:
+        if len(probe) < 2:
             continue
-        for i, line in enumerate(body_lines):
-            if probe in _norm(line):
+        for i in range(start_after, len(body_lines)):
+            if probe in _norm(body_lines[i]):
                 return i + 1
     return None
 
@@ -151,17 +160,24 @@ def build_aligned_markdown(pdf_path: Path, md_path: Path,
         ref_lines[p["name"]] = "![%s 图%d](%s/%s)" % (
             title, seq, assets_dir_name, p["name"])
 
-    out = list(body_lines)
-    # 记录插入点。同一锚点可能对应多张图（图1、图2 同锚），
-    # 用 (pos, 图在 plan 中的序号) 排序，保证同组内顺序稳定。
+    # ── 锚点定位：全部在**原始 body** 上做，避免插入的图行干扰后续匹配 ──
+    # 单调递增约束：锚点必须在上一张图的锚点之后（消解重复锚点文本）。
     insertions: list[tuple[int, int, str]] = []
     tail_items: list[tuple[int, str]] = []
+    last_anchor = 0
     for order, p in enumerate(plan):
         ref = ref_lines[p["name"]]
-        pos = _find_insert_pos(out, p["anchor_text"])
+        pos = _find_insert_pos(body_lines, p["anchor_text"], start_after=last_anchor)
         if pos is None:
-            tail_items.append((order, ref))
+            # 锚点为空（纯图页）或匹配失败：回退到「上一个锚点之后」，
+            # 保持图在 PDF 中的相对次序，不丢到文末
+            pos = last_anchor if last_anchor > 0 else None
+            if pos is None:
+                tail_items.append((order, ref))
+                continue
+            insertions.append((pos, order, ref))
         else:
+            last_anchor = pos
             insertions.append((pos, order, ref))
 
     # 正序构造：先按位置分组，同位置内按原始序号，保证最终行序稳定
@@ -170,8 +186,8 @@ def build_aligned_markdown(pdf_path: Path, md_path: Path,
         grouped.setdefault(pos, []).append((order, ref))
     tail_sorted = [ref for _o, ref in sorted(tail_items, key=lambda t: t[0])]
 
-    # 从后往前在 out 上插入（保持原有行序），每处插入点写回该组的图
-    work = list(out)
+    # 从后往前在 body 上插入（保持原有行序），每处插入点写回该组的图
+    work = list(body_lines)
     for pos in sorted(grouped.keys(), reverse=True):
         refs = [ref for _o, ref in sorted(grouped[pos], key=lambda t: t[0])]
         for ref in reversed(refs):

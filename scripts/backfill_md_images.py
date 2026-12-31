@@ -47,17 +47,40 @@ def md_has_images(md_path: Path) -> bool:
     return False
 
 
-def backfill(pdf_path: Path, md_path: Path, force: bool = False) -> tuple[bool, str]:
-    """给单个 MD 回填图文对齐的图片。返回 (是否改动, 说明)。"""
+def backfill(pdf_path: Path, md_path: Path, force: bool = False,
+             rebuild: bool = False) -> tuple[bool, str]:
+    """给单个 MD 回填图文对齐的图片。返回 (是否改动, 说明)。
+
+    force:   已有图片引用时也继续（会追加，可能重复）
+    rebuild: 先剥离现有图片引用行再重建——用于修正**图序/锚点错乱**的情况
+             （图都在但位置不对，例如同一锚点文本在全文重复导致图序颠倒）
+    """
     if not pdf_path.exists():
         return False, "PDF 不存在: %s" % pdf_path
     if not md_path.exists():
         return False, "MD 不存在: %s" % md_path
-    if not force and md_has_images(md_path):
+    if not force and not rebuild and md_has_images(md_path):
         return False, "已有图片引用，跳过"
 
     original = md_path.read_text(encoding="utf-8")
     lines = original.split("\n")
+    if rebuild:
+        # 剥离既有图片引用行（及其相邻空行），只留正文内容参与重建
+        stripped = [l for l in lines if not IMG_LINE.match(l.strip())]
+        # 连续空行压成一个，避免剥离后留下三连空行
+        body_lines = []
+        for l in stripped:
+            if not l.strip():
+                if body_lines and not body_lines[-1].strip():
+                    continue
+                body_lines.append("")
+            else:
+                body_lines.append(l)
+        while body_lines and not body_lines[0].strip():
+            body_lines.pop(0)
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+        lines = body_lines
     body = [l for l in lines if l.strip()]
     if not body:
         return False, "MD 为空"
@@ -105,6 +128,9 @@ def main() -> int:
     ap.add_argument("--kb", type=Path, help="知识库 JM 系列目录（递归扫描）")
     ap.add_argument("--archive", type=Path, help="存档库根（按文件名匹配 PDF）")
     ap.add_argument("--force", action="store_true", help="已有图片也重新回填")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="重建图文对齐：先剥离现有图片引用行再按原文位置重建"
+                         "（用于修正图序/锚点错乱；不改正文文字）")
     args = ap.parse_args()
 
     jobs = []
@@ -131,7 +157,7 @@ def main() -> int:
     n_ok = n_skip = n_fail = 0
     for pdf, md in jobs:
         try:
-            changed, msg = backfill(pdf, md, force=args.force)
+            changed, msg = backfill(pdf, md, force=args.force, rebuild=args.rebuild)
             if changed:
                 n_ok += 1
                 print("[OK] %s：%s" % (md.name, msg))
