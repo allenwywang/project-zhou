@@ -31,6 +31,8 @@ import pdfplumber
 import md_layout
 import series_manifest
 
+from pdf_assets import extract_images as _extract_images_shared
+
 PROJECT_ROOT = Path(__file__).parent.parent
 ARCHIVE_ROOT = PROJECT_ROOT / "周老师茶馆历史文档"
 KB_ROOT = PROJECT_ROOT.parent / "历史学习资料" / "历史学习"
@@ -197,31 +199,12 @@ def split_compendium(pages: list[str], split_re: re.Pattern) -> list[tuple[int, 
 # ── 图片抽取 ────────────────────────────────────────────────
 def extract_images(pdf_path: Path, out_dir: Path, stem: str,
                    page_filter=None) -> list[str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    doc = fitz.open(str(pdf_path))
-    names, seen = [], set()
-    for pno, page in enumerate(doc):
-        if page_filter is not None and pno not in page_filter:
-            continue
-        for idx, img in enumerate(page.get_images(full=True)):
-            xref = img[0]
-            if xref in seen:
-                continue
-            seen.add(xref)
-            try:
-                pix = fitz.Pixmap(doc, xref)
-                # 跳过页眉图标、emoji、分隔线等装饰性小图（内容图不会这么小）
-                if pix.width < 80 or pix.height < 80:
-                    continue
-                if pix.n - pix.alpha >= 4:
-                    pix = fitz.Pixmap(fitz.csRGB, pix)
-                name = "%s_p%02d_%02d.png" % (stem, pno + 1, idx + 1)
-                pix.save(str(out_dir / name))
-                names.append(name)
-            except Exception:
-                continue
-    doc.close()
-    return names
+    """委托共享实现 pdf_assets.extract_images（2026-12-31 提取，两条通道共用）。
+
+    原实现内联在此，现改为单一事实源，避免 JM 通道与系列通道规则漂移。
+    行为保持一致：跳过 <80px 装饰图、同一 xref 只导一次、CMYK/alpha 转 sRGB。
+    """
+    return _extract_images_shared(pdf_path, out_dir, stem, page_filter=page_filter)
 
 
 # ── 单篇 → Markdown ─────────────────────────────────────────

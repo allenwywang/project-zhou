@@ -31,6 +31,8 @@ from typing import Optional
 
 import naming  # 茶馆杂谈 JM 命名规则（唯一事实源）
 import md_layout  # 转换即排版：纯规则模块，与知识库侧由 test_md_layout.py 对齐
+from pdf_assets import extract_images, image_refs  # 图片抽取（与系列通道共享实现）
+from pdf_aligned_md import build_aligned_markdown  # 图文对齐（按原文位置插回段落）
 
 try:
     import pdfplumber
@@ -69,12 +71,15 @@ class PdfConverter:
     """
     MODES = ["light", "medium", "full"]
 
-    def __init__(self, mode: str = "light", do_format: bool = True):
+    def __init__(self, mode: str = "light", do_format: bool = True,
+                 extract_images: bool = False):
         if mode not in self.MODES:
             raise ValueError(f"不支持的模式: {mode}，可选: {self.MODES}")
         self.mode = mode
         # 转换即排版；--no-format 仅用于诊断，正常同步一律保持 True
         self.do_format = do_format
+        # 图片抽取：默认关闭（保持既有同步行为不变），--extract-images 开启
+        self.extract_images = extract_images
 
     # ═══════════════════════════════════════════════════════
     #  公共接口
@@ -251,6 +256,26 @@ class PdfConverter:
             layout = {"ok": None, "skipped": True,
                       "rule_version": md_layout.RULE_VERSION}
             print("  [WARN] --no-format：跳过排版（仅调试用）")
+
+        # 图片抽取与图文对齐（2026-12-31 新增，默认关闭，--extract-images 开启）。
+        # 原先 JM 通道完全丢弃 PDF 内嵌图（图片只用于给 QC 数数量），
+        # 导致含图 PDF 转成 MD 后图文俱失。
+        # 用 pdf_aligned_md：图按其在 PDF 中的纵向位置插回**对应段落之后**，
+        # 而不是堆在文末——这样 MD 与 PDF 图文对齐，读者知道某张图说的是哪一段。
+        # 追加发生在排版门禁之后，不改动 md_layout 门禁逻辑。
+        image_names = []
+        if self.extract_images and sum(image_counts) > 0:
+            try:
+                aligned_lines, image_names = build_aligned_markdown(
+                    pdf_path, md_path, title, md_content.split("\n"))
+            except Exception as e:
+                # 图片抽取失败不阻断文本入库，但必须显式告警
+                print("  [WARN] 图片抽取失败（不影响文本）：%s" % e)
+            if image_names:
+                md_content = "\n".join(aligned_lines).rstrip() + "\n"
+                print("  [OK] 图片抽取: %d 张 -> %s/_assets/（已按原文位置对齐）"
+                      % (len(image_names), md_path.parent.name))
+
         md_path.write_text(md_content, encoding="utf-8")
 
         qc = {
@@ -482,6 +507,9 @@ def main():
                         help="输出Markdown目录")
     parser.add_argument("--no-format", action="store_true",
                         help="调试用：跳过内建排版（正常同步不要用，会退回无排版 MD）")
+    parser.add_argument("--extract-images", action="store_true",
+                        help="抽取 PDF 内嵌图片到 MD 同级 _assets/ 并在正文末尾追加引用"
+                             "（默认关闭，保持既有同步行为不变）")
     args = parser.parse_args()
 
     mode = args.mode
@@ -494,7 +522,8 @@ def main():
     print(f"输入目录: {args.input}")
     print(f"输出目录: {args.output}\n")
 
-    converter = PdfConverter(mode=mode, do_format=not args.no_format)
+    converter = PdfConverter(mode=mode, do_format=not args.no_format,
+                             extract_images=args.extract_images)
     summary = converter.convert_batch(args.input, args.output)
 
     print(f"\n{'=' * 50}")

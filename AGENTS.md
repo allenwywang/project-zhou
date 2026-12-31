@@ -8,117 +8,113 @@
 
 ## 1. 项目概述
 
-**目的**：归档茶馆内容到知识库 MD 与项目资料库 PDF。常规来源是坚果云共享页中的蓝奏云文件（约每半月人工触发），另有微信公众号与 zlsdcg.com 个人站管线。蓝奏云流程：下载 → 解压 → PDF 伪装识别 → 转 Markdown → 归档。
+**目的**：归档茶馆内容到知识库 MD 与资料库 PDF。来源：坚果云共享页的蓝奏云文件（约半月人工触发一次，主链：下载→解压→PDF 伪装识别→转 MD→归档），另有微信公众号与 zlsdcg.com 个人站管线。
 
-**核心痛点**（决定很多"怪异"设计）：蓝奏云下载把 PDF 伪装成 `.exe`（文件头 `%PDF-`）绕过扫描；坚果云同 IP 累计 3 次密码错误即封禁；源页参数分三列（JM / python / WP），同一日期多列重复，最新条目永远在最后一列。
-
-**运行环境**：硬编码 macOS 路径，仅本机 `/Users/allenwywang/...` 可用。前提：`chrome` 通道、`7z`、本机**只有 `python3`**。
+**核心痛点**：蓝奏云把 PDF 伪装成 `.exe`（头 `%PDF-`）绕过扫描；坚果云同 IP 3 次密码错误封禁；源页 JM/python/WP 三列同日重复，最新条目永远在最后一列。**运行环境**：硬编码 `/Users/allenwywang/...`，需 `chrome` 通道、`7z`、本机 `python3`。
 
 ## 2. 目录与文件清单
 
 ```
 project-zhou/
-├── .claude/CLAUDE.md           # Claude 入口指针，不承载事实；冲突以本文为准
+├── .claude/CLAUDE.md           # Claude 入口指针，冲突以本文为准
 ├── .claude/skills/doc-ingest/  # 【核心技能】统管三管线；公众号管线脚本在此
-├── scripts/                    # sync.py（蓝奏云主控，§5.1）；pdf_to_md/md_layout/test_md_layout（§4.5/§6）；
-│                                # naming/audit_dates/archive_pdfs/backup_to_external（§4.7/§4.8）；
-│                                # zlsdcg_*.py（§5.6/§5.7）；wechat_backscan_reminder.py（§5.8）；
-│                                # series_*.py（C++/Python 系列日期/MD/带图PDF/书稿/EPUB/增量链，§5.5）；
-│                                # fetch_jianguoyun/parse_html/download/extract.py（旧版，分步调试用）
-├── data/                       # 运行时数据（gitignore）：坚果云页快照、zlsdcg_archive/、wechat_archive/（含 backscan_state.json，§5.8）
+├── scripts/                    # sync.py（蓝奏云主控 §5.1）；pdf_to_md/md_layout/test_md_layout（§4.5/§6）；
+│   # naming/audit_dates/archive_pdfs/backup_to_external（§4.7/§4.8）；zlsdcg_*.py（§5.6/§5.7）；
+│   # wechat_backscan_reminder.py（§5.8）；series_*.py（系列日期/MD/带图PDF/书稿/EPUB，§5.5）；
+│   # pdf_assets.py（PDF 内嵌图抽取，两通道共用）/ pdf_aligned_md.py（图文对齐插回段落）/
+│   # backfill_md_images.py（存量补图）（§4.5）；render_verify.py（渲染行溢出/空白页/守恒校验）/
+│   # check_stock_layout.py（存量排版只读巡检）（§6）；
+│   # fetch_jianguoyun/parse_html/download/extract.py（旧版分步调试用）
+├── data/                       # 运行时数据（gitignore）：坚果云快照、zlsdcg_archive/、wechat_archive/（含 backscan_state.json）
 ├── progress.json               # 同步进度（唯一状态源，gitignore）
 ├── 茶馆杂谈文件同步/            # 下载产物（gitignore）：*.pdf / *.exe / *.zip / <uuid>
-└── 周老师茶馆历史文档/          # 【项目资料库】PDF 归档目标（§4.7）；671MB 唯一副本，gitignore 不入仓
+└── 周老师茶馆历史文档/          # 【项目资料库】PDF 归档目标（§4.7）；671MB 唯一副本，gitignore
 ```
 
-**对外输出**（仓库外）：
-- Markdown + `_qc_report.json` → `/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/JM系列/`（常量 `MARKDOWN_DIR`）。**只放 `.md` 不放 PDF**，**只收 JM 系列**（python/外篇/WP 只归档资料库），文件名 `YY.MM月-JMxxx-标题`（§4.7）。
-- PDF 归档副本 → 仓库内 `周老师茶馆历史文档/`；外置盘（两盘）→ 各盘 `周老师茶馆历史文档` 资料库根（非仓库镜像，§4.8）。
-- 知识库 `茶馆杂谈/公众号直采/`（`YYYYMMDD_标题` 命名，PDF 同 stem 落资料库 `周先生的茶馆四代目/<年>/`）由**两条管线共用**：微信公众号直采（skill `doc-ingest`，source 为 `mp.weixin.qq.com`）与 zlsdcg 个人站（§5.6，source 为 `zlsdcg.com`）。两源常有同一篇文章，靠"目标文件已存在即跳过"去重，因此**统计该目录必须按 frontmatter `source` 分开数**。
+**对外输出**：
+- MD + `_qc_report.json` → `/Users/allenwywang/allen个人项目/历史学习资料/历史学习/raw/articles/茶馆杂谈/JM系列/`（常量 `MARKDOWN_DIR`）。**只放 `.md`、只收 JM**（python/外篇/WP 只进资料库），名 `YY.MM月-JMxxx-标题`。
+- PDF → `周老师茶馆历史文档/`；外置盘 → 各盘 `周老师茶馆历史文档` 根（§4.8）。
+- KB `茶馆杂谈/公众号直采/`（`YYYYMMDD_标题`，PDF 落资料库 `周先生的茶馆四代目/<年>/`）由**微信直采**（`doc-ingest`，source=`mp.weixin.qq.com`）与 **zlsdcg**（source=`zlsdcg.com`）**共用**，同文按「已存在即跳过」去重，**统计须按 frontmatter `source` 分开数**。
 
-**依赖**：无 `pyproject.toml`，靠脚本 `import` 自描述：`playwright`（本机 Chrome）、`pdfplumber`、`PyMuPDF`（`fitz`）、`7z`。
+**依赖**：无 `pyproject.toml`，靠 `import`：`playwright`（本机 Chrome）、`pdfplumber`、`PyMuPDF`（`fitz`）、`7z`。
 
 ---
 
 ## 3. 运行时架构
 
-坚果云登录页 → 快照 → 解析 → Playwright 下载蓝奏云 → 解压 → `.exe` 改名 → 转 MD（仅 JM）→ 归档 PDF（按发布年入资料库，增量不覆盖）。实现见 `sync.py`（§5.1）。
+坚果云登录页 → 快照 → 解析 → Playwright 下载 → 解压 → `.exe` 改名 → 转 MD（仅 JM）→ 归档 PDF（按发布年入资料库不覆盖），见 `sync.py`（§5.1）。
 
 ## 4. 关键约定（修改前必读）
 
 ### 4.1 条目行格式
 
-所有输入源（坚果云 HTML、本地 txt）同一种格式：`<4位日期>更新：<名称>：<file_id>[  密码：<pwd>]`
-（例 `0526更新：JM1066 从冻省展开（1）：iW1o63qioede  密码：1066`）
-
-- file_id 字符类**包含 `/`**：坚果云 HTML 偶发在 file_id 前加脏字符 `/`，解析后 `lstrip('/')` 清理，前缀再容错 `\/?`。
-- **名称可含半角冒号**（如 `JM:1074`，甚至数字中间夹冒号 `python93:7` = 编号 937）：正则用贪婪 `.+` + 行尾 `$` 锚定 + MULTILINE，配合 file_id 必须以 `i` 开头且 ≥9 字符，让引擎停在正确的 file_id 上；匹配侧 `_entry_short_id` 把冒号去掉拼接数字归一（2026-11-30）。
-- **解析清洗**：行内 `<span class="hljs-…">` 与行尾闭合标签（`</code></pre>` 等）都会截断条目正则——最新条目永远在 code 块**末行**，末行带闭合标签会被整个漏掉（2026-11-30 修复：解析前剥离 `</?(code|pre|div|p)>`）。
-- 起点过滤用 `>=`（**不是** `>`）：`find_last_date_line()` 取该日期在所有出现中**行号最大**的那一个作起点，保证"上一日当天最右列"那条不漏。
+统一格式：`<4位日期>更新：<名称>：<file_id>[  密码：<pwd>]`（例 `0526更新：JM1066 从冻省展开（1）：iW1o63qioede  密码：1066`）。
+- file_id 字符类**含 `/`**（脏前缀 `/` 用 `lstrip('/')` 清，正则容错 `\/?`）；**名称可含半角冒号**（`python93:7`=编号 937）→ 贪婪 `.+`+`$`+MULTILINE，file_id 须 `i` 开头 ≥9 字符；`_entry_short_id` 去冒号拼数字。
+- 行内 `<span class="hljs-…">` 与行尾闭合标签会截断正则漏末行：解析前先剥 `</?(code|pre|div|p)>`。
+- 起点用 `>=`（非 `>`）：`find_last_date_line()` 取该日期**行号最大**出现行，不漏「最右列」。
 
 ### 4.2 进度锚点（同步状态机）
 
-`progress.json` 是唯一的同步状态：`last_sync_date`（4 位月日，下次同步的左边界）、`last_sync_full_date`、`last_sync_range`、`last_sync_count`、`total_downloaded`、`history[]`（字段固定，下游人工复盘依赖）。**首次运行**必须由用户输入初始 `last_date`（如 `0624`），之后 `sync.py` 自动接管。
-
-**下载失败不推进锚点**（2026-11-12）：`dl_failed > 0` 时四个 `last_sync_*` 字段保持原值，只累计 `total_downloaded`，`history[]` 追加带 `note` 记录（字段名不变）；下次由 §4.6 预检只重试失败条目。
+`progress.json` 唯一状态：`last_sync_date`（左边界）、`last_sync_full_date`、`last_sync_range`、`last_sync_count`、`total_downloaded`、`history[]`（字段固定）。**首次运行**须用户输入初始 `last_date`（如 `0624`）。`dl_failed > 0` **不推进锚点**：四个 `last_sync_*` 不变，只累计 `total_downloaded`、`history[]` 加带 `note` 记录，下次靠 §4.6 重试。
 
 ### 4.3 密码边界
 
-- 坚果云页密码：`psw0528`（`sync.py` 顶部 `PASSWORD`）。**最多重试 3 次**（`MAX_PWD_ATTEMPTS = 3`），超过就 `raise` 停下来等用户介入，避免触发 IP 封禁延长。
-- 蓝奏云分享页密码：从条目里解析，按条目传给下载请求。
-- 压缩包密码：**文件名中的所有数字拼接**（如 `JM1056.zip` → `1056`），逻辑在 `extract_password()`。
+- 坚果云页密码：`psw0528`（`sync.py` `PASSWORD`），**最多重试 3 次**（`MAX_PWD_ATTEMPTS = 3`），超限 `raise` 等介入，防 IP 封禁。
+- 蓝奏云页密码：从条目解析，按条目传给下载。压缩包密码：**文件名所有数字拼接**（`JM1056.zip` → `1056`，`extract_password()`）。
 
 ### 4.4 `.exe` 伪装 PDF 检测
 
-文件头前 5 字节 == `b"%PDF-"` → 重命名为 `.pdf`（`rename_exe_to_pdf()`）；已存在同名 `.pdf` 时**跳过不覆盖**。
-
-检查必须用 Python **`f.read(5)`**，**不要用 `head -c 5` 命令替代**；碰到 `.exe` 一律先这样判别，**绝不执行**（§7.2）。
+文件头前 5 字节 == `b"%PDF-"` → 改名 `.pdf`（`rename_exe_to_pdf()`），同名 `.pdf` 已存在则跳过不覆盖。用 `f.read(5)`（不用 `head -c 5`），`.exe` **绝不执行**（§7）。
 
 ### 4.5 文件名与 Markdown 头
 
-- 输出 MD 文件名**优先用 `namer(pdf_stem)`**（`YY.MM月-JMxxx-标题`，§4.7）；无 namer 时退回 `re.sub(r'[\\/:*?"<>|]', '', pdf_stem)` 清理。
-- MD 头固定（`<title>`=PDF stem）：H1 标题 + 空行 + `> 来源：茶馆杂谈系列` + `> 原文件：<title>.pdf` + `---`（见 `pdf_to_md.py`）。
+- MD 文件名**优先 `namer(pdf_stem)`**（`YY.MM月-JMxxx-标题`，§4.7）；无 namer 退回 `re.sub(r'[\\/:*?"<>|]', '', pdf_stem)`。
 
-**正文排版（2026-11-12 起，转换即排版）**：
-- 规则在 `scripts/md_layout.py`：行尾无终止标点与下一行拼接、有终止标点断段；空行密集（OCR/已排版型）时原空行即段落边界。
-- `pdf_to_md.py::_convert_light` 在 `write_text()` **之前**调 `md_layout.layout()`。门禁四项（字符守恒/有 H1/无三连空行/物理行不得原样输出）**失败抛 `[LAYOUT-FAIL]` 不落盘**（fail-close）。
-- 知识库侧 `ops/scripts/format_chaguan_md.py` 同规则，`test_md_layout.py` 逐例比对，`RULE_VERSION` 一致；**改规则两侧同步 + bump 版本号**。
-- **年份分层（2026-12-02）**：`JM系列/`、`公众号直采/` 按年分子目录；新 MD 按命名年份归入，扫描必须递归 `rglob`。
-- `--no-format` 仅供诊断；增强标记（`##`/`>`）属人工语义判断，不纳入自动转换。
+**头部两种格式都受支持**（`scripts/md_layout.py` 与 KB `ops/scripts/format_chaguan_md.py` 同步实现，`RULE_VERSION = 2026-12-31.1`）：
+- **YAML frontmatter**：存量实际格式，知识库 1172 个 JM MD **全部**是（`backfill_frontmatter.py` 后置补齐，§5.5）。
+- **`>` 引用块**：`pdf_to_md.py` 转换器输出格式——H1 + 空行 + `> 来源：茶馆杂谈系列` + `> 原文件：<title>.pdf` + `---`。
+
+**frontmatter 排版规则（spec §3.1 R1~R11 实现口径）**：
+- **识别（R1/R2/R4）**：第一行 `strip()` 为 `---` 且其后有**独立成行**的 `---`（`line.strip()=='---'`，允许首尾空白；行中夹 `---` 不算）才算；**未闭合则整体按无 frontmatter 处理**。`body` 跳过紧随其后的空行。
+- **逐字保留与守恒（R3/R6/R10）**：frontmatter 字段、顺序、`---` 分隔符与换行**逐字保留**（含两端分隔行原文，不删 `title:`）；与正文间补空行使 H1 前恰一空行。**frontmatter 字符不计入正文字符守恒**（`src_chars`/`dst_chars` 只算正文）。
+- **H1（R9~R11）**：正文首行已有 H1（`# ` 开头）则保留、不重复插入；无 H1 才用 frontmatter `title:` 生成 `# <title>`（`title` 缺失回退 `title_from_filename`）。
+- **正文 `---` 不吞（R5）**：frontmatter 结束后正文里的独立 `---` 作分隔线保留，**不被解析吞掉**。fm 路径头部 meta 只认 `META_RE`（来源/原文件/说明/备注/出处），正文其余 `>` 行作引用段排版。
+- **兼容（R8）**：无 frontmatter 行为与 `2026-11-12.1` 完全一致；正文规则未改（行尾无终止标点拼接、有则断段；空行密度 >0.15 时原空行断段）。
+
+**排版门禁与接口**：
+- `layout(raw, name)` 返回**二元组 `(formatted, report)`**（非 dict），用 `_, report = ...` 取 `report["ok"]`。
+- fm 门禁**比旧规则更严**：在正文字符守恒、有 H1、无三连空行之外，新增 **frontmatter 逐字保留**（`fm_out != fm_raw` 拒绝）；`src` 剥离口径修正为与 `dst` 同用 `body_chars()` 剥结构标记，修正旧源侧未剥正文 `> ` 致 JM514/JM945/JM1002 误判不守恒（非 fm 分支 `src` 保持原公式）。
+- **「排版未生效」语义**：`formatted_text == raw_text and raw_ratio > 0.25`——防**排版链路被绕过**（输出==输入），物理行输入排版后输出≠输入正常放行。`pdf_to_md.py::_convert_light` 落盘前调 `layout()`，失败抛 `[LAYOUT-FAIL]` 不落盘（fail-close），另有 `md_content == raw_md and src_chars > 0` 断言兜底（无文本层交 QC）。
+- 改规则**两侧同步 + bump `RULE_VERSION`**；`--no-format` 仅诊断；`JM系列/`、`公众号直采/` 按年分层，扫描必须递归 `rglob`。（历史 P0：旧规则只认 `>` 头，1172 个 fm 文件全被误判不守恒，同步链必中断，旧测试只报 5 个样本失败。）
+
+**图片抽取与图文对齐（默认关闭，`--extract-images` 开启）**：
+- 与排版门禁顺序：`pdf_to_md.py` 先跑 `layout()` 门禁，通过后追加图片引用，二者不冲突；抽取异常只 `[WARN]` 不阻断文本。图片落 MD 同级 `_assets/`。
+- `pdf_aligned_md.py`：按 `get_image_info()` bbox 取图上方最近文本块作锚点，用**尾部片段**（归一化去空白/标点后长 30~4，<4 不匹配）行内包含匹配插到命中行后；无锚点（纯图页）或未命中 → 按页序追加到传入行末尾（引用行 `![<title> 图N](_assets/<file>)`，**代码不写原页码标注**）。图号按**最终行序**重排。已知降级：JM4 有 5 张纯图页图落文首（L3 可接受项）。
+- `backfill_md_images.py`：存量补图，不改正文非空文字、已有图默认跳过（`--force` 重跑）、临时文件原子替换，**直接调对齐函数不过 `layout()`**，且会先滤掉空行（JM4/JM677 回填后正文仍是硬换行、fm 与 H1 无空行即源于此）。
+- `pdf_assets.py`（**两通道共用**，`series_to_md.extract_images()` 委托它）：跳过 <80px 图、同 xref 只导一次、CMYK/alpha 转 sRGB；用 `fitz.Pixmap(doc, xref)` 解码，**不写 `/XObject` 裸流**。
+- 实测基线（2026-12-31）：四代目 1856/2796 含图；**JM 源 PDF 仅 JM4、JM677 两篇含图**（MD 原 0% 是源无图，已补齐）；C++ 64/196 含图、91 图 ↔ MD 91 引用吻合；Python 5/1296 含图、7 图 ↔ 6 引用（缺 1 属无单篇 MD 的合订卷 `Python学习材料22-32.pdf`）。**不需要全量反刷**。
 
 ### 4.6 下载预检
 
-`download_entries()` 先做 `[SKIP]` 存在性预检：复用 `_file_matches_short_id()` 短 ID 表匹配 `DOWNLOAD_DIR` 中已有产物，存在即跳过、**不启动浏览器**（边界日不重复下载的保障，勿绕过）。
-
-**下载实现**：单次点击 + context 级 `download` 监听（含中转新页面），`page.wait_for_timeout()` 泵事件并 `save_as`；勿恢复「空等 + 二次点击」或用 `time.sleep`。
+`download_entries()` 先用 `_file_matches_short_id()` 短 ID 表匹配 `DOWNLOAD_DIR` 已有产物做 `[SKIP]` 预检，存在即跳过、**不启动浏览器**（勿绕过）。下载用单次点击 + context 级 `download` 监听（含中转页），`wait_for_timeout()` 泵事件并 `save_as`；勿恢复「空等 + 二次点击」或 `time.sleep`。
 
 ### 4.7 存档分工：知识库只放 MD，PDF 只进资料库
 
-`archive_pdfs(namer=None)` 把 `茶馆杂谈文件同步/*.pdf` 增量归档到项目资料库。**知识库 `MARKDOWN_DIR`（茶馆杂谈/JM系列/）只放 `.md`**（`pdf_to_md` 写），**不收 PDF**（2026-11-12 规则，此前并排的 94 个 PDF 已清空）。两侧同 stem：`xx.md`（知识库）↔ `xx.pdf`（资料库）。命名由 `scripts/naming.py` 生成，`sync.py` 按条目日期传 `namer`。
+`archive_pdfs(namer=None)` 增量归档 `茶馆杂谈文件同步/*.pdf` 到资料库。`MARKDOWN_DIR`（`茶馆杂谈/JM系列/`）**只放 `.md`**，资料库只写 `.pdf`；两侧同 stem，`naming.py` 命名，`sync.py` 按条目日期传 `namer`。
 
-**项目资料库 `周老师茶馆历史文档/`（PDF 唯一归属地）**：
-- `JM\d...` → `历史学习资料-YYYY/`（YYYY = 发布年，由新命名 `YY.MM月-` 推出，非当前年）；`<=2020` 进 `历史学习资料-2020及以前`。文件名与知识库一致（2026-11-12 起两侧同名）
-- `python学习材料\d...` / `ptyhon学习材料\d...`（误拼变体）/ `外篇\d...` / `WP\d...` → `Python学习材料/`（沿用原名）
-- 其他未识别前缀**不擅自分类**：仅外部归档 + `[WARN]` 等人工确认
-- 判重按 JM 编号跨全部年度目录扫描，改日期换目录不重复入库
+**资料库分类（`classify_project_dest()`）**：`JM\d...` → `历史学习资料-YYYY/`（发布年由 `YY.MM月-` 推；`<=2020` 进 `历史学习资料-2020及以前`，与 KB 同名）；`python学习材料\d...`/`ptyhon学习材料\d...`（误拼）/`外篇\d...`/`WP\d...` → `Python学习材料/`（原名）；未识别前缀**不擅自分类**，仅外部归档 + `[WARN]`。判重按 JM 编号跨年度扫。
 
-**JM 命名规则（`scripts/naming.py`，唯一事实源）**：有编号 `YY.MM月-JM<编号>-<文章名>`，无编号 `YY.MM月-JM早期文章-<文章名>`；编号不补零；标题保留原文，仅清文件系统非法字符。`_file_matches_short_id()` 兼容下载原名与知识库新名；知识库双链由 Obsidian 自动维护；`audit_lint.parse_tea_filename` 兼容新旧两种文件名。
+**JM 命名（`naming.py` 唯一事实源）**：`YY.MM月-JM<编号>-<文章名>`（无编号 `YY.MM月-JM早期文章-<文章名>`），编号不补零，标题仅清非法字符。`_file_matches_short_id()` 与 `audit_lint.parse_tea_filename` 兼容新旧名；双链由 Obsidian 维护。
 
-**年月怎么定（`YY.MM`）**——**JM 编号顺序第一优先**，编号递增时年月不得倒退：① 坚果云条目日期（首选，`build_entry_dates()` 倒推，禁止拼当前年）；② 原批次年月（仅编号集中时采用，永不采信）；③ 缺口按编号线性插值再全局强制单调；④ PDF `creationDate` 仅兜底；⑤ 献词：新年献词记前一年 `YY.12月`，春节贺词记春节所在月。
+**年月口径（编号递增年月不倒退）**：① 坚果云条目日期（首选，`build_entry_dates()` 倒推，禁拼当前年）；② 原批次年月（仅编号集中时采用，永不采信）；③ 缺口线性插值再全局强制单调；④ PDF `creationDate` 兜底；⑤ 新年献词记前一年 `YY.12月`，春节贺词记春节月。
 
-`scripts/audit_dates.py` 是这条规则的守门脚本（编号/年月倒挂、同编号多份、与坚果云不符、正文内嵌编号笔误），**同步后跑一次，退出码非 0 即需处理**。「同编号、不同标题」= 两篇不同文章（如 JM143 别做投枪 / JM146 愚公移山），**不是重复**；只有同编号且正文逐字相同才算重复副本。
+`audit_dates.py` 守门（编号/年月倒挂、同编号多份、日期不符、正文编号笔误），**同步后必跑，非 0 需处理**。「同编号不同标题」非重复（如 JM143/JM146），同编号且正文逐字同才算副本。
 
-**通用约定**：同名 `.pdf` **跳过不覆盖**（幂等）；不删源 PDF 与 `.zip`/`.exe` 残留；**归档只写 PDF，资料库不生成 `.md`**；`(copied, skipped)` 是**单目的地**口径。
+同名 `.pdf` **跳过不覆盖**；不删源 PDF/`.zip`/`.exe`；`(copied, skipped)` 为**单目的地**口径。日期内容以 KB 为准：更新后反刷 PDF（核同文、改名不覆盖、重刷先备份，见 `references/pdf-archive-sync.md`）。
 
-**日期内容以 KB 为准**：更新后反刷 PDF（核同文、改名不覆盖、重刷先备份；细则 `references/pdf-archive-sync.md`）。
+### 4.8 外置盘增量备份（手动）
 
-### 4.8 外置盘增量备份（手动执行）
-
-源为 `周老师茶馆历史文档/`。两盘已与源同名，必加 `--identity-map`（停用旧 `DIR_MAP` 的 `历史学习材料*` 改名，否则误报差异）及 `--backup` 资料库根：一号 `/Volumes/s01-5gbps/文档资料/project zhou/周老师茶馆历史文档`，二号 `/Volumes/My PSSD/文档资料/project-zhou/周老师茶馆历史文档`。改名/补档先跑 KB 侧 `ops/scripts/external_pdf_library_sync.py` 配平。
-
-**忽略**：`.DS_Store` 与 `._*` AppleDouble 文件——不参与比对、不计 extra、不删。
-
-**行为约定**：SHA-256 比对，缺失 `copy2`、相同跳过、**不同只报不覆盖**；extra 只报不删。同步后复检，缺失/差异非零退出；`--check` 只读。未挂载 exit 2。红线见 §9。仅标准库。
+源 `周老师茶馆历史文档/` 与两盘同名，必加 `--identity-map`（停用旧 `DIR_MAP`）和 `--backup` 资料库根：一号 `/Volumes/s01-5gbps/文档资料/project zhou/周老师茶馆历史文档`，二号 `/Volumes/My PSSD/文档资料/project-zhou/周老师茶馆历史文档`。改名/补档先跑 KB `ops/scripts/external_pdf_library_sync.py` 配平。忽略 `.DS_Store`/`._*`。SHA-256：缺失 `copy2`、相同跳过、**不同只报不覆盖**，extra 只报不删；复检缺失/差异非零退出；`--check` 只读；仅标准库。
 
 ---
 
@@ -131,162 +127,140 @@ python3 sync.py                 # 从 progress.json 的 last_sync_date 续跑
 python3 sync.py 0624            # 首次运行 / 强制指定起点
 python3 sync.py --headless      # 后台跑（隐藏浏览器窗口）
 ```
-行为（9 步，与运行时 log 编号一致）：1 抓页（含密码重试与封禁保护）→ 2 解析 → 3 下载 → 4 解压 → 5 处理 `.exe` 伪装 → 6 转 MD（双引擎质检）→ 7 归档 PDF（只进资料库）→ 8 更新 progress.json → 9 完整性验证。
+9 步（与 log 编号一致）：1 抓页（密码重试与封禁保护）→ 2 解析 → 3 下载 → 4 解压 → 5 `.exe` 改名 → 6 转 MD（双引擎质检）→ 7 归档 PDF（只进资料库）→ 8 更新 progress.json → 9 完整性验证。
 
-### 5.2 分步调试（适合失败时排查）
-
+### 5.2 分步调试
 ```bash
 cd scripts
 python3 fetch_jianguoyun.py      # 只抓页面（旧脚本）
 python3 parse_html.py            # 只解析 data/jianguoyun_page.html
-python3 download.py 0624         # 只下载（接受上次日期作参数）
-python3 extract.py               # 只解压 茶馆杂谈文件同步/ 下的压缩包
+python3 download.py 0624         # 只下载（参数为上次日期）
+python3 extract.py               # 只解压 茶馆杂谈文件同步/ 压缩包
 python3 archive_pdfs.py [--dry-run]  # 只归档 PDF（--dry-run 只列待拷贝）
 python3 pdf_to_md.py [--auto|--mode light|medium|full]   # 默认 light（转换即排版）
 ```
-`--no-format` 仅诊断用；`medium`/`full` 当前降级到 light。
+`--no-format` 仅诊断；`medium`/`full` 降级到 light。
 
 ### 5.3 显式依赖
 ```bash
 pip install playwright pdfplumber PyMuPDF
-brew install p7zip               # 7z 命令，需用于 .rar / .7z 以及 zip fallback
+brew install p7zip               # 7z 命令，用于 .rar / .7z 及 zip fallback
 ```
-现役用 `channel="chrome"`（§7.5），无需另装 chromium。
+现役 `channel="chrome"`（§7），无需另装 chromium。
 
-### 5.4 外置盘备份（手动，需先挂载外置盘）
-
+### 5.4 外置盘备份（手动，需先挂载）
 ```bash
 cd scripts
 B="/Volumes/My PSSD/文档资料/project-zhou/周老师茶馆历史文档"  # 一号盘路径见 §4.8
 python3 backup_to_external.py --identity-map --backup "$B"         # 增量同步 + 复检
 python3 backup_to_external.py --identity-map --backup "$B" --check # 只读体检
 ```
-退出码：`0` 一致；`1` 有 missing 或 different；`2` 外置盘未挂载（详见 §4.8）。
+退出码：`0` 一致；`1` 有 missing 或 different；`2` 未挂载。
 
-## 5.5 定期同步的标准执行流程（项目级 Skill）
+## 5.5 定期同步标准流程（项目级 Skill）
 
-`.kimi-code/skills/chaguan-sync/` 是定期同步标准入口；用户说「同步一下」时加载。其 `precheck.py`、`export_review.py`、`verify_fix.py` 负责预检、导出比对材料、修复门禁，均需 `env -u PYTHONPATH /usr/bin/python3`；判据见 `references/layout_review_rubric.md`。
+用户说「同步一下」时加载 `.kimi-code/skills/chaguan-sync/`。`precheck.py`/`export_review.py`/`verify_fix.py` 做预检、导出比对、修复门禁，用 `env -u PYTHONPATH /usr/bin/python3`；判据见 `references/layout_review_rubric.md`。其后 `series_update.py` 做 C++/Python 日期、MD、带图 PDF、书稿与 EPUB 增量（原件留底见 `series_repdf.py`），**勿用 `--full` 例行重跑**，完整性用 `series_coverage_check.py` 核对。JM MD 落库须补 frontmatter：`backfill_frontmatter.py --apply`（已接入本链与个人站，失败 exit 5）。
 
-`sync.py`/skill 流程结束后由 `scripts/series_update.py` 做 C++/Python 两系列的日期、MD、带图 PDF、书稿与 EPUB 增量（新 PDF 原件登记式留底见 `series_repdf.py`）；**不要用 `--full` 例行重跑**；系列入库完整性用 `scripts/series_coverage_check.py` 核对（源 vs 库逐编号比对）。
+### 5.6 zlsdcg.com 个人站管线（公众号日常归档**主通道**，全量归档，增量见 §5.7）
 
-JM Markdown 落库须补 frontmatter（写作日期/来源由知识库侧脚本推算）：`scripts/backfill_frontmatter.py --apply` 回填并校验，已接入本链与个人站发布，失败退出码 5。
+`scripts/zlsdcg_*.py`（数据 `data/zlsdcg_archive/`），**细则见 skill「管线 C」**。不变量：名 `YYYYMMDD_标题`（≤60 字）、同名加 `_wp<ID>`、PDF 同 stem、**不覆盖**；HTML 只解析不执行；落 `公众号直采/<年>/`、图 `../_attachments/`；发布前后跑 `zlsdcg_verify.py`、`zlsdcg_final_report.py`；HTML/MD 用 wapi venv，PDF/fitz 用 `env -u PYTHONPATH /usr/bin/python3`。
 
-### 5.6 zlsdcg.com 个人站管线（茶馆公众号日常归档**主通道**，全量归档，增量见 §5.7）
+### 5.7 zlsdcg 增量重跑
 
-入口 `scripts/zlsdcg_*.py`，数据与报告在 `data/zlsdcg_archive/`。**流程与细则见 skill「管线 C」**。不变量：命名 `YYYYMMDD_标题`（≤60 字）、同名加 `_wp<ID>`、PDF 同 stem、**不覆盖既有归档**；原始 HTML 只解析不执行；发布落 `公众号直采/<年>/`，图片引用写 `../_attachments/`；发布前后跑 `zlsdcg_verify.py` 与 `zlsdcg_final_report.py`；HTML/MD 用 wapi venv，PDF/fitz 用 `env -u PYTHONPATH /usr/bin/python3`。
-
-### 5.7 zlsdcg 增量重跑（站点新增文章后重跑同一条链）
-
-脚本与 §5.6 同一批，**操作细则与四个坑见 skill「管线 C」**。
-
+细则与坑见 skill「管线 C」。
 ```
 zlsdcg_fetch.py → zlsdcg_index_kb.py → zlsdcg_process.py --prepare → zlsdcg_compare.py
 → 语义复核 → zlsdcg_finalize_review.py → zlsdcg_publish.py --stage
 → zlsdcg_finalize_assets.py → zlsdcg_publish.py --publish
 → zlsdcg_render_pdfs.py → zlsdcg_verify.py → zlsdcg_final_report.py
 ```
+- **判重以身份锚点**（wordpress_id/来源链接）为准；KB 副本裁尾块后哈希不等，站点 fuller 版会被正文比对误判「新增」。
+- 排除清单 `zlsdcg_exclude.json`（现含「【黑木崖系列】」）命中判重复。引流尾块「更多交流，请关注小红圈/芥末圈」及配图不入正文（775 篇已由 `zlsdcg_backfill_trim.py` 回填）；改规则须 bump `trim_promo_tail.py` 的 `RULE_VERSION` 才重判。
+- 沿用上一轮语义复核须核 status/nearest path/similarity/正文哈希，差异项重核标 `carried_over_from`；批次与决定 ID 集全同（`semantic_batches/batch-*.json` ↔ `review_decisions/semantic-*.json`）；每轮存 `history/<日期>/`。
+- **发布后勿单跑 `zlsdcg_finalize_review.py`**（会把新发布改判重复）：整链重跑或先从 `history/<日期>/review_decisions.json` 恢复。`zlsdcg_verify.py` 是子集校验，含上轮已发布正常。
 
-**判重以身份锚点为准**（同一 wordpress_id / 来源链接），正文比对只用于判断是否需要重新收录——知识库副本被后处理（如裁掉引流尾块）后正文哈希不再相等，站点侧 fuller 版本会被误判成"新增"。
+### 5.8 增量锚点与判重自检
 
-**排除清单**（`scripts/zlsdcg_exclude.json`）：按标题关键词排除不入库文章，命中即判重复、不进发布清单。现含「【黑木崖系列】」。
-
-**引流尾块**：文末「更多交流，请关注小红圈/芥末圈」**及其配图**不入正文（存量 775 篇用 `scripts/zlsdcg_backfill_trim.py` 回填）；改规则要 bump `trim_promo_tail.py` 的 `RULE_VERSION`，否则旧文件不再重判。
-
-**语义复核可沿用上一轮判定**，但必须机械核验证据一致（status / nearest path / similarity / 正文哈希），差异项单独复核并在 decision 标注 `carried_over_from`；批次与决定文件 ID 集须完全相同（`semantic_batches/batch-*.json` ↔ `review_decisions/semantic-*.json`）。每轮关键产物复制到 `data/zlsdcg_archive/history/<日期>/`；只同步新增与判重自检见 §5.8。
-
-**发布后不要单独重跑 `zlsdcg_finalize_review.py`**（它按知识库现状判"已归档"，会把刚发布的文章改判为重复）：要重跑就整链重跑，或先从 `history/<日期>/review_decisions.json` 恢复发布时状态。`zlsdcg_verify.py` 是子集校验，清单里含上一轮已发布项属正常。
-
-### 5.8 增量锚点与判重自检（个人站只同步新增）
-
-- `scripts/zlsdcg_increment.py`：锚点 `data/zlsdcg_archive/increment_state.json`（`known_ids`）。站内文章 id 不在锚点里即「新增」，只有新增帖进人工复核批次（`review_scope.json`）；历史帖走机器判定或沿用上轮决定。首次运行全部算新增（与旧行为一致）。
-- `scripts/zlsdcg_finalize_review.py` 承接上轮判定的顺序：正文精确命中 → 身份锚点 → 上轮 `evidence_path`（文件被年份分层迁移时按文件名/标题重新定位）→ 同标题知识库副本；都落空才判 uncertain（保守保留，不发布）。
-- `scripts/zlsdcg_dedup_guard.py`：比对本轮与基线 `dedup_baseline.json` 的 status 分布，`duplicate_exact` 跌超 5% 或 `review_*` 涨超 30% 即 `[FAIL]` 阻断 prepare（退出码 5；确认无误用 `--accept` 更新基线）。知识库批量改写（如外链→wikilink）会让精确重复静默降级，靠它拦住。
-- 微信遗漏回扫提醒 `scripts/wechat_backscan_reminder.py`：只读钩子，每 30 天提醒一次（35 天窗口），**不阻断同步、不自动抓包**。
+- `zlsdcg_increment.py`：锚点 `data/zlsdcg_archive/increment_state.json`（`known_ids`）；新 id 进 `review_scope.json` 人工批，历史帖机器判/沿用上轮；首次全算新增。
+- `zlsdcg_finalize_review.py` 沿用顺序：正文精确 → 身份锚点 → `evidence_path`（适配年份迁移）→ 同标题 KB 副本 → uncertain（不发）。
+- `zlsdcg_dedup_guard.py`：对 `dedup_baseline.json`，`duplicate_exact` 跌 >5% 或 `review_*` 涨 >30% 即 `[FAIL]` 阻断 prepare（exit 5，`--accept` 更新基线），防外链→wikilink 改写使精确重复静默降级。
+- `wechat_backscan_reminder.py`：只读提醒钩子（30 天一次、35 天窗口），不阻断、不抓包。
 
 ### 5.9 微信管线（30 天人工回扫）
 
-脚本与细则见 skill「管线 B」；**必须带 `DOC_INGEST_WORKDIR=<项目根>`**（否则读 `~/.doc-ingest` 旧数据，对账全错）。公众号直采目录已按年分层（§4.5），微信侧脚本一律递归扫 `<年>/*.md`、图片引用 `../_attachments/`；「已存在」判定必须递归，渲染前后跑 skill 内 `wechat_render_guard.py`（曾重复写入 1062 篇）。直抓失败的少数篇用 `wechat_clip_fallback.py`（腾讯文档剪藏兜底，仅纯文字无图）补回。
+细则见 skill「管线 B」；**必带 `DOC_INGEST_WORKDIR=<项目根>`**（否则读 `~/.doc-ingest` 旧数据）。递归扫 `<年>/*.md`、图 `../_attachments/`、已存在判定递归；渲染前后跑 skill 内 `wechat_render_guard.py`（曾重复写 1062 篇）。直抓失败用 `wechat_clip_fallback.py`（剪藏兜底，纯文字）补。
 
 ---
 
 ## 6. 测试与质检
 
-无 pytest/unittest 测试目录（`test_md_layout.py` 是独立回归脚本）。质检两种形态：
+无 pytest/unittest 测试目录（`test_md_layout.py` 是独立脚本）。质检四种形态：
 
-1. **PDF → Markdown 双引擎交叉质检**（`_compare_pages`，`pdfplumber` + `PyMuPDF` 逐页比字符数）：`diff_ratio > 0.15` → `warn`；一侧无文本/纯图片页 → `error`；结果落 `_qc_report.json`。**历史补档仍有警告。**
-2. **排版回归测试**（2026-11-12 起）：`test_md_layout.py` 比对两份规则实现的输出、门禁结论与 `RULE_VERSION`，并验证存量已排版文件幂等；含排版被跳过/掉字/缺 H1/连续空行四类负例。改 `md_layout.py` 或知识库侧 `format_chaguan_md.py` 后必跑，非 0 不得同步。
+1. **PDF → MD 双引擎交叉质检**（`_compare_pages`：`pdfplumber`+`PyMuPDF` 逐页比字符）：`diff_ratio > 0.15` → `warn`，单侧无文本/纯图页 → `error`，落 `_qc_report.json`。**历史补档仍有警告。**
+2. **排版回归测试**（`test_md_layout.py`）：比对两侧 `RULE_VERSION`、输出与门禁结论，跑黄金/负例（跳过排版/掉字/缺 H1/连空行 + frontmatter 专项：未闭合、正文 `---`、物理行原样输出、篡改 fm）。
+   - **存量回归三项口径**：① `format_markdown(t)==t`（且 `kb.format_text(t,name)==t`）**且** ② `layout()` 门禁通过（返回**二元组**，`_, report = md_layout.layout(t, name)` 后判 `report["ok"] is True`）**且** ③ 两侧格式化输出一致且门禁结论一致。只增不删样本（7 个存量样本含原 5 个均过）。
+   - **实测**：**117 项全绿**（加专项后改造前 RED 116 项失败 46 项）。改任一侧排版规则后必跑，非 0 不得同步。
+3. **存量只读巡检**（`check_stock_layout.py`）：递归扫 KB `JM系列/**/*.md` 跑 `layout()` 判 `report["ok"] is True`，**只读不写文件**；输出 `RULE_VERSION`、失败清单（最多 50 条）与通过/失败数，退出码 0=全过、1=有失败、2=目录不存在。命令：`cd scripts && env -u PYTHONPATH /usr/bin/python3 check_stock_layout.py`。
+   - **实测**：`通过 1172 / 失败 0`，存量 sha1 实施前后 `diff` 无输出（**零改写**）。
+   - **`format_markdown(t)==t` 实测 1169/1172（非 1172/1172）**。3 个例外：`19.12月-JM4-从三张专访来拼图.md`、`24.03月-JM677-核心竞争力.md`（补图后正文仍硬换行、fm 与 H1 间无空行、末尾无换行）、`21.10月-JM273-你明知内涵但也不好办.md`（H1 后孤立 `---` 加三连换行）。三者**门禁通过且二次幂等**，但不原样相等——「不改存量文件」优先于「原样幂等」，不得为凑数改写。
+4. **渲染输出校验**（`render_verify.py`）：查 PDF 成品 ① **行溢出**（行 bbox 超页界 → 视觉裁剪）② **空白页** ③ **字符守恒**（`--source` 源 MD 探针在文本层）。`zlsdcg_render_pdfs.py` 已接入 `verify_pdf()`，**不过不落盘**（丢临时文件）。依据：xhtml2pdf 无真回流会「文本可提取、页数对但视觉硬截断」，仅 bbox 比对能查出。用法：`python3 render_verify.py <pdf> [--source <md>]`，exit 0=过、1=缺陷。
 
-**修改脚本时的最低验证**：
+**最低验证**（AI 会话 Python 加 `env -u PYTHONPATH /usr/bin/python3`，§7.6）：
 ```bash
 cd scripts
 python3 -c "import extract, parse_html, fetch_jianguoyun, download, pdf_to_md, archive_pdfs, naming, audit_dates, sync, md_layout"
-python3 test_md_layout.py   # 排版回归：双份一致性 + fail-close 门禁（改规则必跑）
-python3 pdf_to_md.py --auto <small_test_dir>  # 走一遍整条转换
+python3 test_md_layout.py   # 排版回归（改规则必跑）
+python3 check_stock_layout.py   # 存量只读巡检
+python3 pdf_to_md.py --auto <small_test_dir>  # 走一遍转换
 ```
 
 ---
 
-## 7. 安全与合规要点
+## 7. 安全与合规要点（不可退让）
 
-> 不是 web 服务项目，但有几个不容退让的边界，**任何修改都不能破坏**。
+- **封禁护栏**：`MAX_PWD_ATTEMPTS = 3` 超限 `raise`；**绝不运行 `.exe`**（均伪装 PDF，先 `read(5)==b"%PDF-"` 判别）；**状态标记 ASCII** `[OK]`/`[FAIL]`/`[WARN]`（GBK 防崩）；**路径硬编码**勿抽参数（改须同步 `sync.py`/`pdf_to_md.py`/`download.py`/`extract.py`）；保留 `channel="chrome"`。
 
-### 7.1–7.5 不可退让的边界
+### 7.6 AI 会话跑脚本必须清 PYTHONPATH
 
-- **坚果云密码封禁护栏**：`MAX_PWD_ATTEMPTS = 3`，超限必须 `raise` 让用户介入（无限重试会触发 IP 封禁）。
-- **不要直接运行 .exe**：`茶馆杂谈文件同步/` 里的 `.exe` 全部是 PDF 伪装。`rename_exe_to_pdf()` 之外**绝对不要**对这些文件做 `subprocess.run([...])`；碰到 `.exe` 一律先 `read(5) == b"%PDF-"` 判别。
-- **状态标记用 ASCII**：旧版 Windows GBK 下 Unicode 符号会崩，一律 `[OK]`/`[FAIL]`/`[WARN]`。
-- **路径硬编码**：`/Users/allenwywang/...` 是单人项目本机化设计，**不要擅自抽参数**；确要改时至少同步更新 `sync.py`、`pdf_to_md.py`、`download.py`、`extract.py` 的同一常量。
-- **Playwright → 本机 Chrome**：`channel="chrome"` 是已知选择（国内拉 chromium 太慢），改回默认写法前先确认网络可达。
-
-### 7.6 AI 会话里跑脚本必须先清 PYTHONPATH
-
-WorkBuddy / CodeBuddy 等宿主会通过 `PYTHONPATH` 注入 `sitecustomize.py`，patch `os.mkdir` / `Path.mkdir`：对**已存在**目录不遵守 `exist_ok=True`，伪报 `FileExistsError`（步骤 1 的 `mkdir assets` 必踩）。宿主默认 `python3` 常缺 `playwright`/`pdfplumber`/`fitz`。
-
-AI 会话里统一用 `env -u PYTHONPATH /usr/bin/python3 sync.py`；本机 `/usr/bin/python3` 是 3.9.6 且依赖齐全，用户自己终端不需要这层包装。这是**执行环境差异，不是代码 bug**——不要改 `mkdir` 调用。
+宿主经 `PYTHONPATH` 注入 `sitecustomize.py` patch `mkdir`（已存在目录伪报 `FileExistsError`）且其 `python3` 常缺依赖。AI 会话统一 `env -u PYTHONPATH /usr/bin/python3 <script>`（3.9.6 依赖齐，用户终端不用包装）；这是环境差异，**勿改 `mkdir`**。
 
 ---
 
 ## 8. 常见调试指引
 
-故障定位统一见 `.kimi-code/skills/chaguan-sync/references/troubleshooting.md`（含存量库标定基线，改阈值前必读）。
+故障定位见 `.kimi-code/skills/chaguan-sync/references/troubleshooting.md`（含存量标定基线，改阈值前必读）。
 
 ---
 
 ## 9. 修改时的红线
 
-- **不要改动** file_id 正则 `r'^(\d{4}更新)[：:](.+)[：:]\s*(\/?i[a-zA-Z0-9/]{8,})(?:[：:\s]*密码[：:]([a-zA-Z0-9]+))?\s*$'` 的 file_id 字符类 `[a-zA-Z0-9/]`（`/` 兼容历史脏字符前缀；`i` 前缀与前置 `\/?`、`[：:\s]*密码` 是容错）。
-- **不要把** `find_last_date_line` 的 `max(...) by line_no` 改成按出现位置（多列数据下会重复抓旧列）；**不要**把 `>= start_line` 改回 `>`（会漏掉"上次日期当天最右列"那条）。
-- **不要删除** `renamed = rename_exe_to_pdf()`（`convert_batch()` 只 glob `*.pdf`）；**不要**绕过 `download_entries()` 的 `[SKIP]` 预检（§4.6）；**不要**移除 `channel="chrome"`（§7.5）。
-- **不要**增删 `progress.json.history` entry 的字段名（下游人工复盘依赖稳定 schema）。
-- **不要**绕过 `_file_matches_short_id()` 的前缀表 `{"JM": ["JM"], "WP": ["外篇","WP"], "python": ["python学习材料","ptyhon学习材料"]}`（WP 与 python 的真实下载文件名与条目名不一致；`ptyhon学习材料` 是 python904 的蓝奏云误拼变体）。
-- **不要把** `archive_pdfs()` 改成覆盖同名 `.pdf`（存档只追加，覆盖破坏历史真相）、把 PDF 放进知识库 `MARKDOWN_DIR`（MD 里 `> 原文件：xxx.pdf` 只是溯源）、或往项目资料库写 `.md`（MD 只在 MARKDOWN_DIR 生成）；**不要把** `archive_pdfs()` 改回双目的地（知识库只放 `.md`、PDF 只进资料库；`(copied, skipped)` 是单目的地口径，2026-11-12 前的旧口径已废）；**不要改动** `classify_project_dest()` 分类规则：JM → `历史学习资料-<发布年>`（`<=2020` 进 `历史学习资料-2020及以前`），python/ptyhon/外篇/WP → `Python学习材料`；未识别前缀不擅自归类，只外部归档 + `[WARN]`。
-- **不要**让 `backup_to_external.py` 覆盖备份侧内容不同的同名文件、删除备份侧额外文件、自动创建备份根目录、或挂 launchd/cron 定时任务——只列异常不覆盖、只报告不删除、未挂载必须 exit 2、手动执行；**不要改动** `DIR_MAP`。
-- **不要**把 JM 文件名改回 `YYYY年MM月_JMxxx 标题`/`JMxxx 标题`（已统一为 `YY.MM月-JMxxx-标题`，`scripts/naming.py` 是唯一事实源）；**不要**让 python / 外篇 / WP 重新进知识库 `MARKDOWN_DIR`。
-- **不要移除** `pdf_to_md.py::_convert_light` 里的 `md_layout.layout()` 调用、门禁判断或 `md_content == raw_md` 断言，也不要把 `do_format` 默认值改成 `False`（全库排版成果不回归的唯一防线；`--no-format` 只用于诊断）。
-- **不要删掉** `zlsdcg_finalize_review.py` 的「同一 wordpress_id / 来源链接已在知识库 → 判重复」判定（否则增量重跑会重复发布已归档文章）；**不要在** `zlsdcg_verify.py` 里写死源站文章总数（读 `fetch_report.json` 的 `fetched_total`）；**不要**把 `zlsdcg_download_assets.py` 与 `zlsdcg_finalize_assets.py` 连着跑（前者改写暂存 MD 的图片引用，后者随后误判失败并阻断发布）；知识库扫描必须递归（§4.5）。
-- **不要**让公众号管线的 `trim_promo_tail.py` / 渲染改动个人站管线的 MD——`公众号直采/` 是两条管线共用的目录（§2），公众号管线只处理 `source=mp.weixin.qq.com` 的文件。
-- **不要**未经用户明确指定并二次确认就跑全量同步——三条通道默认只做增量（skill `doc-ingest`「执行铁律」）：个人站 `run_zlsdcg_sync.sh prepare|publish`（**公众号日常归档主通道**），微信只做 30 天周期的人工遗漏回扫（`fetch --since-days 35`；不带 `--since-days`/`--full` 直接拒绝），蓝奏云 `run_lanzou_sync.sh` 续跑；怀疑漏抓先跑对账定位缺口，别整站重来。
-- **不要**让 `wechat_backscan_reminder.py` 自动抓包或改动系统状态（不得调 subprocess / hosts / 微信 / 证书）；**不要**把它的失败当同步失败（只 `[WARN]`，不得 `exit`）；**不要**把「状态损坏 / 时间在未来」判成未到期；**不要**日常设 `WECHAT_BACKSCAN_STATE_FILE`（只用于隔离验证）。
+- **不要改动** file_id 正则 `r'^(\d{4}更新)[：:](.+)[：:]\s*(\/?i[a-zA-Z0-9/]{8,})(?:[：:\s]*密码[：:]([a-zA-Z0-9]+))?\s*$'` 的字符类 `[a-zA-Z0-9/]`。
+- **不要把** `find_last_date_line` 的 `max(...) by line_no` 改成按出现位置，或把 `>= start_line` 改回 `>`。
+- **不要删除** `rename_exe_to_pdf()` 调用（`convert_batch()` 只 glob `*.pdf`）；**不要**绕过 `[SKIP]` 下载预检、移除 `channel="chrome"`、增删 `progress.json.history` 字段名。
+- **不要**绕过 `_file_matches_short_id()` 前缀表 `{"JM": ["JM"], "WP": ["外篇","WP"], "python": ["python学习材料","ptyhon学习材料"]}`（`ptyhon` 是 python904 误拼变体）。
+- **不要**让 `archive_pdfs()` 覆盖同名 PDF、放 PDF 进 `MARKDOWN_DIR`、往资料库写 `.md`、改回双目的地或改动 `classify_project_dest()` 分类（§4.7）；**不要**让 JM 名退回 `YYYY年MM月_`/`JMxxx 标题` 或让 python/外篇/WP 进 `MARKDOWN_DIR`。
+- **不要**让 `backup_to_external.py` 覆盖不同内容文件、删 extra、自动建根目录或挂定时任务（保持未挂载 exit 2、手动跑），**不要改** `DIR_MAP`。
+- **不要移除** `pdf_to_md.py::_convert_light` 的 `md_layout.layout()` 调用、门禁判断、`md_content == raw_md` 断言，或把 `do_format` 默认改 `False`（`--no-format` 仅诊断）。
+- **不要单侧修改排版规则**：`scripts/md_layout.py` 与 KB `ops/scripts/format_chaguan_md.py` 必须两侧同步改并同步 bump `RULE_VERSION`。
+- **不要把 frontmatter 字符计入正文字符守恒**（`src_chars`/`dst_chars` 两侧先剥 fm 只算正文）。
+- **不要在 frontmatter 解析里吞掉正文里的 `---` 分隔线**（未闭合按无 fm 处理；结束后的正文 `---` 必须保留）。
+- **不要为了让测试变绿而放宽门禁**（Anti-goal A1：禁放宽守恒口径、删样本或放行失败），也不要为凑 `format_markdown(t)==t` 改写存量 1172 个无 git 保护 MD（§6 的 3 个例外门禁均过）。
+- **不要移除** `zlsdcg_render_pdfs.py` 的 `verify_pdf()` 或改成失败仍落盘；**不要移除** `render_inline` 的 wiki 链接处理（`[[路径]]`/`[[路径|别名]]` → 显示名，KB 有 4919 处）。
+- **不要**把 `--extract-images` 默认改开启；**不要**让 `pdf_assets.extract_images()` 写 `/XObject` 裸流（须 `fitz.Pixmap` 解码）。
+- **不要**把 `pdf_aligned_md.py` 锚点改回「整块相等」（须尾部片段匹配）或图号改抽取顺序（须最终行序）；**不要**让 `backfill_md_images.py` 改正文文字、去掉幂等跳过或去掉原子替换。
+- **不要删** `zlsdcg_finalize_review.py`「同 wordpress_id / 链接在 KB → 判重复」；**不要在** `zlsdcg_verify.py` 写死源站总数（读 `fetch_report.json` `fetched_total`）；**不要**连跑 `zlsdcg_download_assets.py` 与 `zlsdcg_finalize_assets.py`；KB 扫描须递归 `rglob`。
+- **不要**让公众号 `trim_promo_tail.py` / 渲染改个人站 MD（`公众号直采/` 共用，公众号侧只处理 `source=mp.weixin.qq.com`）。
+- **不要**未经用户指定并二次确认跑全量同步：个人站 `run_zlsdcg_sync.sh prepare|publish`，微信仅 `fetch --since-days 35`（无 `--since-days`/`--full` 拒绝），蓝奏云 `run_lanzou_sync.sh`。
+- **不要**让 `wechat_backscan_reminder.py` 抓包/改系统状态（禁 subprocess/hosts/微信/证书）、把其失败当同步失败（只 `[WARN]` 不 exit）、把状态损坏/时间在未来判未到期、日常设 `WECHAT_BACKSCAN_STATE_FILE`。
 
 ---
 
 ## 10. 版本/状态速览
 
-- 主推入口 `scripts/sync.py`；Markdown 只用 `light`（双引擎），转换即排版（§4.5）；归档**单目的地**（§4.7）；外置盘备份手动（§4.8）。
-- 历史补档 Markdown 仍有纯图片页 QC 警告，**原版 PDF 存档完整**——已知情况。编号完整性以 `audit_dates.py` 为准（10 处正文编号笔误是存量稳态）。
-- **zlsdcg 个人站**：2026-12-30 增量轮（源站 2716、复核 693、新增入库 20），验收 0 问题；此后按 §5.8 只同步新增并有判重自检。**公众号日常归档主通道，非 100% 完整快照**。
-- **微信回扫**：每 30 天提醒一次 35 天遗漏回扫（只读钩子，不阻断同步）；2026-12-30 轮已完成（35 天 70 篇、新增 60、对账未归类 0），细则见 skill「管线 B」。
+主推 `sync.py`（light 转换即排版，单目的地归档，手动外置盘备份，排版 `RULE_VERSION=2026-12-31.1`）。历史补档有纯图页 QC 警告但原版 PDF 完整；10 处正文编号笔误为稳态。zlsdcg 2026-12-30 增量轮（源 2716、复核 693、新增 20）0 问题（主通道非全量快照）；微信 2026-12-30 轮（35 天 70 篇、新增 60、未归类 0）。
 
 ---
 
 ## 11. 完整性验证
 
-`sync.py` 步骤 9 的 `verify_completeness()` 在 last_date ~ latest_date 范围内逐条检查。
-
-- **5 状态**：`ok`（PDF+MD）/ `needs_convert`（有 PDF 无 MD）/ `needs_unzip` / `needs_rename`（.exe 未改名）/ `missing`。
-- **匹配**：短 ID（`JM1066`/`WP330`/`python873`）映射到产物真实前缀（见 §4.7）。
-- **断号**：`_detect_sequence_gaps()` 查 JM / WP / python 三系列连续性。**每次同步都要查。**
-- **增量口径**：只查 `last_date` 锚点（含边界日前序条目）到 `latest_date` 的新增编号是否连续，**不扫全库**。
-- **报告落盘**：`data/completeness_report.json`（`by_status`/`missing`/`sequence_gaps`）。
-
-**补跑历史遗漏**：打 `missing` → 补下 → 解压+改名+转 MD → 复跑确认 0 缺失。
+`sync.py` 步骤 9 `verify_completeness()` 查 `last_date`~`latest_date`：5 状态 `ok`/`needs_convert`/`needs_unzip`/`needs_rename`/`missing`；短 ID 映射真实前缀；`_detect_sequence_gaps()` 查 JM/WP/python 连续性（只查锚点含前序边界到 `latest_date` 新增，**不扫全库**，**每次同步都查**）；报告 `data/completeness_report.json`（`by_status`/`missing`/`sequence_gaps`）。补跑 `missing`：补下→解压改名转 MD→复跑 0 缺失。

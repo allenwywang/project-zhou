@@ -31,6 +31,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
+# 输出侧校验（2026-12-31 新增）：渲染成功不等于成品无缺陷，见 render_verify.py
+from render_verify import verify_pdf
+
 TZ = timezone(timedelta(hours=8))
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = PROJECT_ROOT / "data" / "zlsdcg_archive" / "publish_manifest.json"
@@ -158,7 +161,12 @@ def image_data_uri(src, base_dir, warnings):
 
 def _emph(s):
     s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
-    s = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<em>\1</em>", s)
+    # 斜体：原正则用 (?<![\w*]) / (?!\w*)，在中文语境下失效——
+    # 中文属 \w，「与*斜体*。」的 * 前是中文，断言不通过，斜体标记被
+    # 原样输出成字面星号（2026-12-31 实测，渲染自测因此失败）。
+    # 改为只排除星号本身，允许中文等 \w 字符紧邻。
+    # 反斜杠转义的星号（a\*b）表示字面星号，不能当强调标记。
+    s = re.sub(r"(?<!\\)(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
     s = re.sub(r"(?<![\w])_([^_\n]+)_(?![\w])", r"<em>\1</em>", s)
     return s
 
@@ -188,7 +196,22 @@ def render_inline(text, base_dir, warnings):
     def code_repl(m):
         return stash("<code>%s</code>" % html.escape(m.group(1), quote=False))
 
+    def wiki_link_repl(m):
+        """Obsidian wiki 链接 [[路径]] / [[路径|显示名]] → 只保留显示名。
+
+        2026-12-31 实测：知识库公众号直采 MD 里有 4919 处 wiki 链接，
+        原实现不处理，会把 [[raw/articles/茶馆杂谈/...]] 这种内部路径
+        原样打印进 PDF 交付物——反刷前必须堵掉。
+        无显示名时取路径末段（去掉扩展名），与 Obsidian 显示规则一致。
+        """
+        inner = m.group(1)
+        target, _, alias = inner.partition("|")
+        label = alias.strip() if alias.strip() else target.strip().split("/")[-1]
+        label = re.sub(r"\.md$", "", label)
+        return stash(html.escape(label, quote=False))
+
     text = re.sub(r"`([^`\n]+)`", code_repl, text)
+    text = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]", wiki_link_repl, text)
     # Linked images must be stashed before ordinary links. Otherwise the outer
     # link consumes the whole construct and its nested image disappears.
     def linked_image_repl(m):
@@ -488,6 +511,19 @@ def render_manifest(manifest_path, out_root, results_path, limit=0, start=0,
                     n_skip += 1
                     results.append({"stem": stem, "year": year, "target": str(target),
                                     "status": "skipped", "reason": "target_exists"})
+                    continue
+                # 输出侧校验（2026-12-31 新增）：渲染成功 ≠ 成品无缺陷。
+                # 实测 xhtml2pdf 等无真回流的渲染器会出现行宽溢出裁剪——
+                # 文本层仍可提取、页数正确、结构检查全过，但视觉上句子被硬截断。
+                # 这里 fail-close：校验不过就不落盘，临时文件丢弃，留待人工排查。
+                v_ok, v_reasons = verify_pdf(tmp, source_text=body)
+                if not v_ok:
+                    tmp.unlink(missing_ok=True)
+                    n_fail += 1
+                    log("FAIL", f"{stem} 输出校验未通过，未落盘：{v_reasons[0]}")
+                    results.append({"stem": stem, "year": year, "target": str(target),
+                                    "status": "failed", "error": "verify_failed",
+                                    "verify_reasons": v_reasons})
                     continue
                 os.replace(tmp, target)
                 n_new += 1

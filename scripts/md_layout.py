@@ -15,7 +15,7 @@
 """
 import re
 
-RULE_VERSION = "2026-11-12.1"
+RULE_VERSION = "2026-12-31.1"
 
 # 行尾出现这些字符时视为段落结束
 TERMINATORS = set('。！？!?；;：:…~～—）)》」』】”"\'．.')
@@ -198,8 +198,167 @@ def hard_wrap_ratio(text):
     return sum(1 for l in body if l[-1] not in TERMINATORS) / len(body)
 
 
+def parse_frontmatter(text):
+    """切分 YAML frontmatter，返回 (frontmatter, body)。
+
+    R1/R2：第一行 strip 后为 --- 且其后存在独立成行 --- 才算 frontmatter；
+    R3：frontmatter 含首尾 --- 分隔行原文（保留原始换行符）；
+    R4：body 跳过 frontmatter 之后的前导空行；无 frontmatter 返回 ("", text)。
+    """
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != '---':
+        return '', text
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == '---':
+            end = i
+            break
+    if end is None:
+        return '', text
+    fm = ''.join(lines[:end + 1])
+    rest = lines[end + 1:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return fm, ''.join(rest)
+
+
+def _fm_title(fm):
+    for line in fm.split('\n')[1:-1]:
+        s = line.strip()
+        if s.startswith('title:'):
+            val = s[6:].strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            return val.strip()
+    return ''
+
+
+def _parse_fm_body(fm, body, name):
+    """frontmatter 后正文解析：正文已有 H1 则保留（R11），无 H1 按 R9 补 fm title/文件名 H1。"""
+    first = body.split('\n', 1)[0].strip() if body else ''
+    if not first.startswith('# '):
+        h1 = _fm_title(fm) or title_from_filename(name)
+        body = '# ' + h1 + '\n\n' + body
+    lines = body.split('\n')
+    title = lines[0][2:].strip()
+    rest = lines[1:]
+    i = 0
+    while i < len(rest) and not rest[i].strip():
+        i += 1
+    meta = []
+    while i < len(rest) and META_RE.match(rest[i].strip()):
+        meta.append(rest[i].strip())
+        i += 1
+    while i < len(rest) and not rest[i].strip():
+        i += 1
+    if meta and i < len(rest) and rest[i].strip() == '---':
+        i += 1
+        while i < len(rest) and not rest[i].strip():
+            i += 1
+
+    extra_meta = []
+    body_lines = []
+    for l in rest[i:]:
+        s = l.strip()
+        if s.startswith('> ') and s.startswith(('> 原文件', '> 说明', '> 来源')):
+            extra_meta.append(s)
+        else:
+            body_lines.append(l)
+    return title, meta + extra_meta, body_lines
+
+
+def _fm_format_parts(fm, body, name):
+    """frontmatter 逐字保留；正文排版规则（rebuild/strict_blank/render）不变。"""
+    title, meta, body_lines = _parse_fm_body(fm, body, name)
+    strict = blank_density(body_lines) > BLANK_DENSITY_THRESHOLD
+    paras = []
+    enhancements = {}
+    seg = []
+    seg_kind = None
+
+    def flush():
+        if not seg:
+            return
+        if seg_kind == 'quote':
+            qlines = [l.strip()[1:].lstrip() for l in seg]
+            for p in rebuild(qlines, strict):
+                enhancements[len(paras)] = 'quote'
+                paras.append(p)
+        else:
+            for p in rebuild(seg, strict):
+                paras.append(p)
+        del seg[:]
+
+    for l in body_lines:
+        s = l.strip()
+        if s == '---':
+            flush()
+            seg_kind = None
+            paras.append('---')
+            continue
+        kind = 'quote' if s.startswith('>') else 'plain'
+        if seg and kind != seg_kind:
+            flush()
+        seg_kind = kind
+        seg.append(l)
+    flush()
+    rendered = render(title, meta, paras, enhancements)
+    sep = '\n' if fm.endswith('\n') else '\n\n'
+    return fm + sep + rendered
+
+
+def _verify_fm(fm_raw, body_raw, formatted_text, name, raw_text=None):
+    """frontmatter 门禁：两侧均剥离 frontmatter，只对正文做字符守恒（R6）。
+
+    raw_text: 完整原始输入（用于「排版未生效」判定）；缺省时退回用 fm_raw+body_raw 拼接。
+    """
+    fm_out, body_out = parse_frontmatter(formatted_text)
+    _, _, body_lines = _parse_fm_body(fm_raw, body_raw, name)
+    src = body_chars('\n'.join(body_lines))
+    dst = body_chars(body_out)
+
+    raw_ratio = hard_wrap_ratio(body_raw)
+    fmt_ratio = hard_wrap_ratio(body_out)
+    reasons = []
+    if src != dst:
+        reasons.append('正文字符不守恒 src=%d dst=%d' % (len(src), len(dst)))
+    if fm_out != fm_raw:
+        reasons.append('frontmatter 未逐字保留')
+    heading_ok = body_out.startswith('# ')
+    if not heading_ok:
+        reasons.append('缺少 H1 标题')
+    no_double_blank = '\n\n\n' not in formatted_text
+    if not no_double_blank:
+        reasons.append('存在连续空行')
+    # 排版链路被绕过的硬特征：物理行输入（硬换行率高）却原样输出。
+    # 判定必须是「输出 == 输入」——若用 body_out == body_raw（排版后 vs 排版前）
+    # 则条件恒为 False，这条检查形同虚设（2026-12-31 复核发现）。
+    if raw_text is None:
+        raw_text = fm_raw + body_raw
+    if formatted_text == raw_text and raw_ratio > HARD_WRAP_THRESHOLD:
+        reasons.append('排版未生效（输出与原始物理行一致，硬换行率 %.2f）' % raw_ratio)
+
+    return {
+        'ok': not reasons,
+        'rule_version': RULE_VERSION,
+        'conserved': src == dst,
+        'src_chars': len(src),
+        'dst_chars': len(dst),
+        'heading_ok': heading_ok,
+        'no_double_blank': no_double_blank,
+        'raw_hard_ratio': round(raw_ratio, 3),
+        'formatted_hard_ratio': round(fmt_ratio, 3),
+        'paras': sum(1 for l in body_out.split('\n')
+                     if l.strip() and not l.startswith(('#', '>', '---'))),
+        'reasons': reasons,
+    }
+
+
 def format_markdown(raw_text, name):
     """把原始（物理行）MD 文本排版为自然段。"""
+    fm, body = parse_frontmatter(raw_text)
+    if fm:
+        return _fm_format_parts(fm, body, name)
     title, meta, body_lines, removed = parse(raw_text, name)
     strict = blank_density(body_lines) > BLANK_DENSITY_THRESHOLD
     paras = rebuild(body_lines, strict)
@@ -208,6 +367,9 @@ def format_markdown(raw_text, name):
 
 def verify(raw_text, formatted_text, name):
     """排版门禁：字符守恒 + 结构 + 排版确实生效。"""
+    fm_raw, body_raw = parse_frontmatter(raw_text)
+    if fm_raw:
+        return _verify_fm(fm_raw, body_raw, formatted_text, name, raw_text=raw_text)
     title, meta, body, removed = parse(raw_text, name)
     src = visible(''.join(body))
     dashes = sum(1 for l in body if l.strip() == '---')
