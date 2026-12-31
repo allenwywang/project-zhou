@@ -89,7 +89,12 @@ project-zhou/
 
 **图片抽取与图文对齐（默认关闭，`--extract-images` 开启）**：
 - 与排版门禁顺序：`pdf_to_md.py` 先跑 `layout()` 门禁，通过后追加图片引用，二者不冲突；抽取异常只 `[WARN]` 不阻断文本。图片落 MD 同级 `_assets/`。
-- `pdf_aligned_md.py`：按 `get_image_info()` bbox 取图上方最近文本块作锚点，用**尾部片段**（归一化去空白/标点后长 30~4，<4 不匹配）行内包含匹配插到命中行后；无锚点（纯图页）或未命中 → 按页序追加到传入行末尾（引用行 `![<title> 图N](_assets/<file>)`，**代码不写原页码标注**）。图号按**最终行序**重排。已知降级：JM4 有 5 张纯图页图落文首（L3 可接受项）。
+- `pdf_aligned_md.py`：按 `get_image_info()` bbox 取图上方最近文本块作锚点，用**尾部片段**（归一化去空白/标点后长 30~2，<2 不匹配）行内包含匹配插到命中行后；无锚点（纯图页）或未命中 → 回退到「上一个锚点之后」，保持图在 PDF 中的相对次序（**不丢到文末**）。图号按**最终行序**重排。
+- **锚点定位的三条约束**（缺一则图序错乱，2026-12-31 实测 JM4 踩过）：
+  ① **单调递增**——本图锚点必须出现在上一张图锚点之后（前提：图在 PDF 的纵向顺序 == 锚点在 MD 的出现顺序，已用 JM4 验证）；
+  ② **匹配在原始 body 上做**——不能在被插入过图行的列表里匹配；
+  ③ **探针下限 2 字符**——「财经：」归一化后仅 3 字符，早期 >=4 的下限会让它匹配失败。
+- 存量图序修正用 `backfill_md_images.py --rebuild`（先剥离现有图片引用行再按原文位置重建；不改正文文字）。
 - `backfill_md_images.py`：存量补图，不改正文非空文字、已有图默认跳过（`--force` 重跑）、临时文件原子替换，**直接调对齐函数不过 `layout()`**，且会先滤掉空行（JM4/JM677 回填后正文仍是硬换行、fm 与 H1 无空行即源于此）。
 - `pdf_assets.py`（**两通道共用**，`series_to_md.extract_images()` 委托它）：跳过 <80px 图、同 xref 只导一次、CMYK/alpha 转 sRGB；用 `fitz.Pixmap(doc, xref)` 解码，**不写 `/XObject` 裸流**。
 - 实测基线（2026-12-31）：四代目 1856/2796 含图；**JM 源 PDF 仅 JM4、JM677 两篇含图**（MD 原 0% 是源无图，已补齐）；C++ 64/196 含图、91 图 ↔ MD 91 引用吻合；Python 5/1296 含图、7 图 ↔ 6 引用（缺 1 属无单篇 MD 的合订卷 `Python学习材料22-32.pdf`）。**不需要全量反刷**。
@@ -248,6 +253,7 @@ python3 pdf_to_md.py --auto <small_test_dir>  # 走一遍转换
 - **不要移除** `zlsdcg_render_pdfs.py` 的 `verify_pdf()` 或改成失败仍落盘；**不要移除** `render_inline` 的 wiki 链接处理（`[[路径]]`/`[[路径|别名]]` → 显示名，KB 有 4919 处）。
 - **不要**把 `--extract-images` 默认改开启；**不要**让 `pdf_assets.extract_images()` 写 `/XObject` 裸流（须 `fitz.Pixmap` 解码）。
 - **不要**把 `pdf_aligned_md.py` 锚点改回「整块相等」（须尾部片段匹配）或图号改抽取顺序（须最终行序）；**不要**让 `backfill_md_images.py` 改正文文字、去掉幂等跳过或去掉原子替换。
+- **不要**去掉 `pdf_aligned_md.py` 的锚点**单调递增约束**（`start_after`）——重复锚点文本（JM4 的「中国经济周刊：」出现三次）会让图序错乱；**不要**把锚点匹配放回被插入过图行的列表里；**不要**把探针长度下限调回 >=4（「财经：」仅 3 字符）。
 - **不要删** `zlsdcg_finalize_review.py`「同 wordpress_id / 链接在 KB → 判重复」；**不要在** `zlsdcg_verify.py` 写死源站总数（读 `fetch_report.json` `fetched_total`）；**不要**连跑 `zlsdcg_download_assets.py` 与 `zlsdcg_finalize_assets.py`；KB 扫描须递归 `rglob`。
 - **不要**让公众号 `trim_promo_tail.py` / 渲染改个人站 MD（`公众号直采/` 共用，公众号侧只处理 `source=mp.weixin.qq.com`）。
 - **不要**未经用户指定并二次确认跑全量同步：个人站 `run_zlsdcg_sync.sh prepare|publish`，微信仅 `fetch --since-days 35`（无 `--since-days`/`--full` 拒绝），蓝奏云 `run_lanzou_sync.sh`。
